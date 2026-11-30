@@ -40,6 +40,20 @@ $ python -m hom
 Once the bot is running, make sure to run the `!sync` command in your dev server.
 This syncs the bots application commands with Discord.
 
+## Group actions
+
+The moderator-only **Verify Group** and **Reset Group Code** buttons always open
+a private confirmation showing the ticket type, group name, and group ID.
+The ticket type is read from the channel topic. If the action matches the
+ticket type, the prompt asks a simple confirmation question. If it differs,
+the question starts with ❓ and asks whether the moderator meant to take that
+action. Missing or unrecognized topics also show this warning.
+
+Only the moderator who opened the prompt can confirm or cancel it, and it
+expires after 60 seconds. Moderator permissions are checked again on
+confirmation. New codes are sent by DM to the ticket owner, and successful
+resets are announced in the ticket.
+
 ## GitHub Issue Command
 
 The bot can expose a moderator-only slash command for creating issues:

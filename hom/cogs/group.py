@@ -289,6 +289,99 @@ class ApproveDenyPlayerRemoveRequest(discord.ui.View):
         await interaction.followup.send(embed=embed)
 
 
+class GroupActionConfirmation(discord.ui.View):
+    def __init__(
+        self,
+        moderator_id: int,
+        action_label: str,
+        callback: t.Callable[[discord.Interaction[Bot]], t.Awaitable[None]],
+    ) -> None:
+        super().__init__(timeout=60)
+        self.moderator_id = moderator_id
+        self.action_label = action_label
+        self.callback = callback
+        self.message: t.Optional[discord.WebhookMessage] = None
+        self.confirm.label = f"Confirm {action_label}"
+
+    async def send_prompt(
+        self,
+        interaction: discord.Interaction[Bot],
+        ticket_topic: t.Optional[str],
+        group_id: str,
+        group_name: str,
+        description: str,
+        question: str,
+    ) -> None:
+        embed = discord.Embed(
+            title=question,
+            description=(
+                f"This ticket is categorized as **{ticket_topic or 'Unknown'}**.\n\n"
+                f"{description}"
+            ),
+            colour=discord.Colour.orange(),
+        )
+        embed.add_field(name="Group ID", value=group_id)
+        embed.add_field(name="Group Name", value=group_name)
+        embed.set_footer(text="This confirmation expires in 60 seconds.")
+        self.message = await interaction.followup.send(
+            embed=embed, view=self, ephemeral=True, wait=True
+        )
+
+    async def interaction_check(self, interaction: discord.Interaction[t.Any]) -> bool:
+        if self.is_finished():
+            await interaction.response.send_message(
+                "This confirmation has expired or has already been used.", ephemeral=True
+            )
+            return False
+
+        if (
+            interaction.user.id != self.moderator_id
+            or not isinstance(interaction.user, discord.Member)
+            or not any(role.id == Config.HOM_MOD_ROLE for role in interaction.user.roles)
+        ):
+            await interaction.response.send_message(
+                "Only the moderator who requested this action can confirm or cancel it.",
+                ephemeral=True,
+            )
+            return False
+
+        return True
+
+    async def on_timeout(self) -> None:
+        if self.message is not None:
+            try:
+                await self.message.edit(
+                    content="Confirmation expired. No action was taken.",
+                    embed=None,
+                    view=None,
+                )
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.danger)
+    async def confirm(
+        self,
+        interaction: discord.Interaction[Bot],
+        _: discord.ui.Button["GroupActionConfirmation"],
+    ) -> None:
+        self.stop()
+        await interaction.response.edit_message(
+            content=f"{self.action_label} confirmed.", embed=None, view=None
+        )
+        await self.callback(interaction)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(
+        self,
+        interaction: discord.Interaction[Bot],
+        _: discord.ui.Button["GroupActionConfirmation"],
+    ) -> None:
+        self.stop()
+        await interaction.response.edit_message(
+            content="Action cancelled. No action was taken.", embed=None, view=None
+        )
+
+
 class ApproveDenyGroupRequest(discord.ui.View):
     def __init__(self, group_id: str) -> None:
         super().__init__(timeout=None)
@@ -333,6 +426,37 @@ class ApproveDenyGroupRequest(discord.ui.View):
             await interaction.followup.send("Could not determine group ID.", ephemeral=True)
             return
 
+        data = await interaction.client.wom.get_group(group_id)
+        if data is None:
+            await interaction.followup.send("Could not find group...", ephemeral=True)
+            return
+
+        question = "Confirm group verification?"
+        if channel.topic == f"Groups {Constants.ARROW} Reset my verification code":
+            question = "❓ This ticket is for a code reset. Did you mean to verify the group?"
+        elif channel.topic != f"Groups {Constants.ARROW} Verify my group":
+            question = "❓ This isn’t a verification ticket. Verify the group anyway?"
+
+        async def verify(confirmation_interaction: discord.Interaction[Bot]) -> None:
+            await self._verify_group(confirmation_interaction, group_id, ticket_user)
+
+        confirmation = GroupActionConfirmation(interaction.user.id, "Verify Group", verify)
+        await confirmation.send_prompt(
+            interaction,
+            channel.topic,
+            group_id,
+            str(data["name"]),
+            "This will verify the group and grant the ticket owner the group leader role.",
+            question,
+        )
+
+    async def _verify_group(
+        self,
+        interaction: discord.Interaction[Bot],
+        group_id: str,
+        ticket_user: discord.Member,
+    ) -> None:
+        assert interaction.guild is not None
         verified = await interaction.client.wom.verify_group(group_id)
         if not verified:
             await interaction.followup.send(
@@ -408,6 +532,36 @@ class ApproveDenyGroupRequest(discord.ui.View):
             )
             return
 
+        group_name = str(data["name"])
+        question = "Confirm group code reset?"
+        if channel.topic == f"Groups {Constants.ARROW} Verify my group":
+            question = "❓ This ticket is for verification. Did you mean to reset the group code?"
+        elif channel.topic != f"Groups {Constants.ARROW} Reset my verification code":
+            question = "❓ This isn’t a code-reset ticket. Reset the group code anyway?"
+
+        async def reset(confirmation_interaction: discord.Interaction[Bot]) -> None:
+            await self._reset_group_code(
+                confirmation_interaction, group_id, group_name, ticket_user
+            )
+
+        confirmation = GroupActionConfirmation(interaction.user.id, "Reset Group Code", reset)
+        await confirmation.send_prompt(
+            interaction,
+            channel.topic,
+            group_id,
+            group_name,
+            "Resetting the verification code will invalidate the current code "
+            f"and send a new one to {ticket_user.mention}.",
+            question,
+        )
+
+    async def _reset_group_code(
+        self,
+        interaction: discord.Interaction[Bot],
+        group_id: str,
+        group_name: str,
+        ticket_user: t.Union[discord.Member, discord.User],
+    ) -> None:
         try:
             dm = await ticket_user.send("Your verification code is being reset.")
         except discord.HTTPException:
@@ -441,7 +595,7 @@ class ApproveDenyGroupRequest(discord.ui.View):
         )
         embed = discord.Embed(title="Reset Group Code", colour=discord.Colour.green())
         embed.add_field(name="Group ID", value=group_id)
-        embed.add_field(name="Group Name", value=str(data["name"]))
+        embed.add_field(name="Group Name", value=group_name)
         embed.description = (
             "Verification code successfully reset. "
             f"A DM has been sent to {ticket_user.mention}."
