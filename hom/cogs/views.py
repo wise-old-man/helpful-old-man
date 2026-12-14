@@ -415,6 +415,47 @@ class SupportPlayer(discord.ui.View):
         super().__init__(timeout=None)
 
     @discord.ui.button(
+        label="Opt out of all tracking",
+        style=discord.ButtonStyle.blurple,
+        custom_id="persistent_view:player_opt_out",
+    )
+    async def player_opt_out(
+        self: ViewT,
+        interaction: discord.Interaction[commands.Bot],
+        button: discord.ui.Button[ViewT],
+    ) -> None:
+        instructions = (
+            "Please tell us whether you want to opt out of tracking, new groups, "
+            "new competitions, or a combination of these."
+            "\n\nOpting out of tracking will create a blank profile for your account that "
+            "cannot be updated, added to new groups, or added to new competitions."
+            " Opting out of new groups or new competitions only prevents your account "
+            "from being added to the selected type."
+            "\n\nType the following in your ``in-game chat box`` to show ownership (example below):"
+            "\n\n- Your in-game username"
+            "\n- Your Discord username (not display name)"
+            "\n- Today's date"
+            f"\n\n{Constants.FOOTER}"
+        )
+
+        await interaction.response.defer()
+        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
+        if interaction.channel == channel:
+            await utils.create_ticket_for_user(
+                interaction,
+                instructions,
+                f"Players {Constants.ARROW} {button.label}",
+                example_url="player.jpg",
+            )
+        else:
+            await utils.update_ticket_for_user(
+                interaction,
+                instructions,
+                f"Players {Constants.ARROW} {button.label}",
+                example_url="player.jpg",
+            )
+
+    @discord.ui.button(
         label="Approve a pending name change",
         style=discord.ButtonStyle.blurple,
         custom_id="persistent_view:player_names_approve",
@@ -454,150 +495,6 @@ class SupportPlayer(discord.ui.View):
         custom_id="persistent_view:player_names_delete",
     )
     async def player_names_delete(
-        self: ViewT,
-        interaction: discord.Interaction[commands.Bot],
-        button: discord.ui.Button[ViewT],
-    ) -> None:
-        instructions = (
-            "Type the following in your ``in-game chat box`` to show ownership (example below):"
-            "\n\n- Your in-game username"
-            "\n- Your Discord username (not display name)"
-            "\n- Today's date"
-            f"\n\n{Constants.FOOTER}"
-        )
-
-        await interaction.response.defer()
-        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
-        if interaction.channel == channel:
-            await utils.create_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-        else:
-            await utils.update_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-
-    @discord.ui.button(
-        label="Opt out of tracking",
-        style=discord.ButtonStyle.blurple,
-        custom_id="persistent_view:player_opt_out_tracking",
-    )
-    async def player_opt_out_tracking(
-        self: ViewT,
-        interaction: discord.Interaction[commands.Bot],
-        button: discord.ui.Button[ViewT],
-    ) -> None:
-        instructions = (
-            "Opting out of tracking will create a blank profile for your account that cannot "
-            "be updated, added to new groups, or added to new competitions."
-            "\n\nType the following in your ``in-game chat box`` to show ownership (example below):"
-            "\n\n- Your in-game username"
-            "\n- Your Discord username (not display name)"
-            "\n- Today's date"
-            f"\n\n{Constants.FOOTER}"
-        )
-
-        await interaction.response.defer()
-        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
-        if interaction.channel == channel:
-            await utils.create_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-        else:
-            await utils.update_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-
-    @discord.ui.button(
-        label="Opt out of new groups",
-        style=discord.ButtonStyle.blurple,
-        custom_id="persistent_view:player_opt_out_groups",
-    )
-    async def player_opt_out_groups(
-        self: ViewT,
-        interaction: discord.Interaction[commands.Bot],
-        button: discord.ui.Button[ViewT],
-    ) -> None:
-        instructions = (
-            "Opting out of new groups will prevent your account from being added to new groups."
-            "\n\nType the following in your ``in-game chat box`` to show ownership (example below):"
-            "\n\n- Your in-game username"
-            "\n- Your Discord username (not display name)"
-            "\n- Today's date"
-            f"\n\n{Constants.FOOTER}"
-        )
-
-        await interaction.response.defer()
-        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
-        if interaction.channel == channel:
-            await utils.create_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-        else:
-            await utils.update_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-
-    @discord.ui.button(
-        label="Opt out of new competitions",
-        style=discord.ButtonStyle.blurple,
-        custom_id="persistent_view:player_opt_out_competitions",
-    )
-    async def player_opt_out_competitions(
-        self: ViewT,
-        interaction: discord.Interaction[commands.Bot],
-        button: discord.ui.Button[ViewT],
-    ) -> None:
-        instructions = (
-            "Opting out of new competitions will prevent your account from being added to new competitions."
-            "\n\nType the following in your ``in-game chat box`` to show ownership (example below):"
-            "\n\n- Your in-game username"
-            "\n- Your Discord username (not display name)"
-            "\n- Today's date"
-            f"\n\n{Constants.FOOTER}"
-        )
-
-        await interaction.response.defer()
-        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
-        if interaction.channel == channel:
-            await utils.create_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-        else:
-            await utils.update_ticket_for_user(
-                interaction,
-                instructions,
-                f"Players {Constants.ARROW} {button.label}",
-                example_url="player.jpg",
-            )
-
-    @discord.ui.button(
-        label="Delete profile",
-        style=discord.ButtonStyle.blurple,
-        custom_id="persistent_view:player_delete",
-    )
-    async def player_delete(
         self: ViewT,
         interaction: discord.Interaction[commands.Bot],
         button: discord.ui.Button[ViewT],
