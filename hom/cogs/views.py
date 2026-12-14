@@ -99,7 +99,7 @@ class Support(discord.ui.View):
             await utils.update_ticket_for_user(interaction, instructions, button.label)
 
     @discord.ui.button(
-        label="API Key",
+        label="Developer API Key",
         style=discord.ButtonStyle.green,
         custom_id="persistent_view:api_key",
     )
