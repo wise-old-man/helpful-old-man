@@ -132,10 +132,11 @@ async def create_ticket_for_user(
             mod_role: discord.PermissionOverwrite(read_messages=True),
             bot_member: discord.PermissionOverwrite(read_messages=True),
             t.cast(discord.Member, interaction.user): discord.PermissionOverwrite(
-                read_messages=True
+                read_messages=True, mention_everyone=False
             ),
             interaction.guild.default_role: discord.PermissionOverwrite(
                 read_messages=False,
+                mention_everyone=False,
                 read_message_history=True,
                 attach_files=True,
                 add_reactions=True,

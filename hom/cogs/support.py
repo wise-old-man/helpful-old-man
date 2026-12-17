@@ -1,4 +1,5 @@
 import logging
+import re
 import typing as t
 
 import discord
@@ -39,6 +40,24 @@ class Support(commands.GroupCog, name="support"):
                 type=AppCommandType.message,
             )
         )
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        channel = message.channel
+        if (
+            message.author.bot
+            or not isinstance(channel, discord.TextChannel)
+            or channel.category_id != Config.HOM_TICKET_CATEGORY
+            or not channel.overwrites_for(message.author).view_channel
+        ):
+            return
+
+        # Discord can omit blocked pings from the resolved mentions.
+        if message.raw_role_mentions or re.search(r"(?<!\w)@(?:here|everyone)\b", message.content):
+            await channel.send(
+                "> If you'd like to get an API Key, please tell us your project's name and "
+                "we'll create you a new API key."
+            )
 
     @commands.Cog.listener()
     async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:
