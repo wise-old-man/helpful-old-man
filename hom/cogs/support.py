@@ -55,8 +55,8 @@ class Support(commands.GroupCog, name="support"):
         # Discord can omit blocked pings from the resolved mentions.
         if message.raw_role_mentions or re.search(r"(?<!\w)@(?:here|everyone)\b", message.content):
             await channel.send(
-                "> If you'd like to get an API Key, please tell us your project's name and "
-                "we'll create you a new API key."
+                "> As a reminder, all moderators and admins in this server volunteer to assist "
+                "in their free time. We appreciate your patience."
             )
 
     @commands.Cog.listener()
