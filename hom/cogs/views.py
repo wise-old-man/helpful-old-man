@@ -611,7 +611,7 @@ class SupportMessageCloseChannel(discord.ui.View):
 
         content = f"({interaction.channel.topic}) Ticket channel closed for user:\n"
         if user := await utils.get_user_by_original_message(interaction.channel):
-            content += f"{user.display_name} - {user.mention}"
+            content += f"`{user.display_name}`, `{user.name}`, `{user.id}` - {user.mention}"
 
         await utils.send_log_message(
             interaction=interaction,
