@@ -172,7 +172,7 @@ async def create_ticket_for_user(
     await msg.delete()
 
     log_content = (
-        f"({new_text_channel.topic}) Ticket opened for user:\n``{interaction.user.display_name}`` "
+        f"({new_text_channel.topic}) Ticket opened for user:\n`{interaction.user.display_name}`, `{interaction.user.name}`, `{interaction.user.id}`"
         f"- {interaction.user.mention}"
     )
 
