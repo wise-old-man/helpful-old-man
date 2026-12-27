@@ -29,7 +29,7 @@ $ cp .example.env .env
 
 Update the values in `.env` for your development bot
 
-Ensure the bot has the proper permissions and intents (all)
+Ensure the bot has the required permissions. In the Discord Developer Portal, enable Server Members Intent and Message Content Intent. Leave Presence Intent disabled.
 
 Run the bot
 
