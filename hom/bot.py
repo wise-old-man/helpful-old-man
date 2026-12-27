@@ -14,7 +14,8 @@ class Bot(commands.Bot):
     def __init__(self) -> None:
         super().__init__(
             Constants.PREFIX,
-            intents=discord.Intents.all(),
+            intents=discord.Intents.default()
+            | discord.Intents(members=True, message_content=True),
             help_command=None,
         )
         self.wom: WomClient
