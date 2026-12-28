@@ -12,6 +12,7 @@ from discord.ext import commands
 
 from hom import utils
 from hom.bot import Bot
+from hom.config import Config
 
 MAX_CSV_BYTES = 1024 * 1024
 MAX_DEVELOPERS = 5000
@@ -91,6 +92,86 @@ async def find_role_addition_dates(
 class ApiKeys(commands.Cog):
     def __init__(self) -> None:
         self.running_guilds: t.Set[int] = set()
+
+    @app_commands.guild_only()  # type: ignore
+    @app_commands.describe(project="Project name", requester="Developer who will receive the key")
+    @app_commands.command(
+        name="create-api-key",
+        description="[Mod 🔒]: Create a Wise Old Man API key and DM it to the developer.",
+    )
+    async def create_api_key(
+        self,
+        interaction: discord.Interaction[commands.Bot],
+        project: app_commands.Range[str, 1, 100],
+        requester: discord.Member,
+    ) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not await utils.mod_check(interaction):
+            return
+
+        project = project.strip()
+        if not project or requester.bot:
+            await interaction.followup.send(
+                "Provide a project name and select a human developer.", ephemeral=True
+            )
+            return
+
+        try:
+            dm = await requester.send("Generating your Wise Old Man API key…")
+        except discord.HTTPException:
+            await interaction.followup.send(
+                f"Could not DM {requester.mention}. Ask them to enable DMs. No key was created.",
+                ephemeral=True,
+            )
+            return
+
+        bot = t.cast(Bot, interaction.client)
+        key = await bot.wom.create_api_key(requester.id, requester.name, project)
+        if key is None:
+            try:
+                await dm.edit(content="Could not confirm API key creation. Contact a moderator.")
+            except discord.HTTPException:
+                pass
+            await interaction.followup.send(
+                "Could not confirm key creation. Check the developer’s keys before retrying.",
+                ephemeral=True,
+            )
+            return
+
+        name = discord.utils.escape_markdown(project)
+        try:
+            await dm.edit(
+                content=(
+                    f"Wise Old Man API key for **{name}**:\n`{key}`\n\n"
+                    "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            result = "Key created but DM delivery failed. Revoke the key before retrying."
+        else:
+            result = "Key created and delivered by DM."
+            role = requester.guild.get_role(Config.HOM_API_CONSUMER_ROLE)
+            if role is None:
+                result += " The API Consumer role is not configured correctly."
+            elif role not in requester.roles:
+                try:
+                    await requester.add_roles(role, reason="Received a Wise Old Man API key")
+                except discord.HTTPException:
+                    result += " Could not assign the API Consumer role. Assign it manually."
+
+        message = f"**{name}** for {requester.mention} (`{requester.name}`) — {result}"
+        try:
+            logged = await utils.send_log_message(
+                interaction, message, mod=interaction.user, title="API Key Created"
+            )
+        except discord.HTTPException:
+            logged = None
+        if logged is None:
+            message += " Could not write to the moderator log."
+        await interaction.followup.send(
+            message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
 
     @app_commands.guild_only()  # type: ignore
     @app_commands.describe(

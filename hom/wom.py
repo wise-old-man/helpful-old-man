@@ -19,6 +19,31 @@ class WomClient:
         self._session = session
         self._base = Config.HOM_BASE_API_URL
 
+    async def create_api_key(
+        self, discord_id: int, discord_username: str, application: str
+    ) -> Optional[str]:
+        try:
+            async with self._session.post(
+                f"{self._base}/developers/{discord_id}/api-keys",
+                json={
+                    "application": application,
+                    "discordUsername": discord_username,
+                    "adminPassword": Config.SHARED_ADMIN_PASSWORD,
+                },
+                headers=Constants.HEADERS,
+                timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
+            ) as response:
+                if response.status != 201:
+                    return None
+                data = await response.json()
+                if not isinstance(data, dict):
+                    return None
+                key = cast(Dict[str, Any], data).get("key")
+                return key if isinstance(key, str) and key.strip() else None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
     async def link_developer_api_keys(
         self, developer: str, discord_user_id: int, created_at: Optional[str] = None
     ) -> Optional[int]:
