@@ -124,6 +124,37 @@ Every time you save a python file in the `hom` directory, the bot will restart.
 Helpful Old Man is licensed under the [MIT License]
 (https://github.com/wise-old-man/helpful-old-man/blob/main/LICENSE).
 
+## Create an API key
+
+Moderators can run `/create-api-key project:<name> requester:<member>`. HOM checks
+that it can DM the member before creating a key. Only the developer receives the
+key. The moderator log records the project, developer and delivery status.
+
+Deploy [WOM #2088](https://github.com/wise-old-man/wise-old-man/pull/2088)
+before switching commands. HOM uses `POST /developers/:discordId/api-keys`
+with the selected member's username and the shared admin password. Set
+`HOM_API_CONSUMER_ROLE` in `.env` to your server’s API Consumer role ID.
+HOM requires this value at startup. Give HOM Manage Roles and place its
+role above API Consumer. Run `!sync` after deployment.
+
+## View API keys
+
+Moderators can run `/view-api-keys discord_id:<user ID>`. The reply is public
+and lists active keys by project, suffix and creation date, along with all
+usernames recorded for that ID. Set `show_inactive:True` to include revoked
+keys in a separate section.
+
+## Revoke API keys
+
+Moderators can run `/revoke-api-key discord_id:<user ID>` even if the developer has left
+the server. Add `suffix:abcd` to target one key by its last four characters
+(case-sensitive). If no active key matches or multiple keys match, nothing
+is revoked. Omitting the suffix targets **all active keys** for that user.
+Check the private prompt and confirm within 60 seconds. HOM revokes each listed active
+key, posts the confirmed count in the channel and lists the revoked projects
+in the moderator log.
+Keys created after the lookup and the API Consumer role are left alone.
+
 ## Link API key developers
 
 Moderators can run `/link-user-api-keys developers:<devs.csv> api_consumer_role:<role>`
