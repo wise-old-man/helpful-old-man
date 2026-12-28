@@ -137,6 +137,24 @@ with the selected member's username and the shared admin password. Set
 HOM requires this value at startup. Give HOM Manage Roles and place its
 role above API Consumer. Run `!sync` after deployment.
 
+## View API keys
+
+Moderators can run `/view-api-keys discord_id:<user ID>`. The reply is public
+and lists active keys by project, suffix and creation date, along with all
+usernames recorded for that ID. Set `show_inactive:True` to include revoked
+keys in a separate section.
+
+## Revoke API keys
+
+Moderators can run `/revoke-api-key discord_id:<user ID>` even if the developer has left
+the server. Add `suffix:abcd` to target one key by its last four characters
+(case-sensitive). If no active key matches or multiple keys match, nothing
+is revoked. Omitting the suffix targets **all active keys** for that user.
+Check the private prompt and confirm within 60 seconds. HOM revokes each listed active
+key, posts the confirmed count in the channel and lists the revoked projects
+in the moderator log.
+Keys created after the lookup and the API Consumer role are left alone.
+
 ## Link API key developers
 
 Moderators can run `/link-user-api-keys developers:<devs.csv> api_consumer_role:<role>`

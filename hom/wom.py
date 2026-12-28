@@ -1,7 +1,9 @@
 import asyncio
+from datetime import datetime
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import NamedTuple
 from typing import Optional
 from typing import Tuple
 from typing import Union
@@ -14,6 +16,39 @@ from hom.config import Config
 from hom.config import Constants
 
 
+def _creation_time(value: object) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+class CreatedApiKey(NamedTuple):
+    key: str
+    created_at: Optional[datetime]
+
+
+class ApiKeyDetails(NamedTuple):
+    application: str
+    suffix: str
+    active: bool
+    created_at: Optional[datetime]
+
+    @classmethod
+    def from_row(cls, row: Dict[str, Any]) -> "ApiKeyDetails":
+        project = row.get("application")
+        name = project if isinstance(project, str) and project else "Unknown project"
+        return cls(name, row["keySuffix"], row["active"], _creation_time(row.get("createdAt")))
+
+
+class DeveloperKeys(NamedTuple):
+    usernames: List[str]
+    keys: List[ApiKeyDetails]
+
+
 class WomClient:
     def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
@@ -21,7 +56,7 @@ class WomClient:
 
     async def create_api_key(
         self, discord_id: int, discord_username: str, application: str
-    ) -> Optional[str]:
+    ) -> Optional[CreatedApiKey]:
         try:
             async with self._session.post(
                 f"{self._base}/developers/{discord_id}/api-keys",
@@ -40,9 +75,78 @@ class WomClient:
                 if not isinstance(data, dict):
                     return None
                 key = cast(Dict[str, Any], data).get("key")
-                return key if isinstance(key, str) and key.strip() else None
+                if not isinstance(key, str) or not key.strip():
+                    return None
+                details = cast(Dict[str, Any], data).get("details")
+                created_at = (
+                    cast(Dict[str, Any], details).get("createdAt")
+                    if isinstance(details, dict)
+                    else None
+                )
+                return CreatedApiKey(key, _creation_time(created_at))
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             return None
+
+    async def developer_api_keys(self, discord_id: str) -> Optional[DeveloperKeys]:
+        """Keep distinct usernames in newest-first order, including revoked keys."""
+        try:
+            async with self._session.get(
+                f"{self._base}/developers/{discord_id}/api-keys",
+                headers={**Constants.HEADERS, "x-admin-password": Config.SHARED_ADMIN_PASSWORD},
+                timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    return None
+                data = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
+        if not isinstance(data, list):
+            return None
+        usernames: Dict[str, None] = {}
+        keys: List[ApiKeyDetails] = []
+        for item in cast(List[object], data):
+            if not isinstance(item, dict):
+                return None
+            row = cast(Dict[str, Any], item)
+            if row.get("discordId") != discord_id or not isinstance(row.get("active"), bool):
+                return None
+            developer = row.get("developer")
+            if isinstance(developer, str) and developer.strip():
+                usernames[developer.strip()] = None
+            suffix = row.get("keySuffix")
+            if not isinstance(suffix, str) or len(suffix) != 4:
+                return None
+            keys.append(ApiKeyDetails.from_row(row))
+        return DeveloperKeys(list(usernames), keys)
+
+    async def revoke_api_key(self, discord_id: str, suffix: str) -> Optional[ApiKeyDetails]:
+        """Return key details only after WOM confirms revocation."""
+        try:
+            async with self._session.delete(
+                f"{self._base}/developers/{discord_id}/api-keys/{quote(suffix, safe='')}",
+                json={"adminPassword": Config.SHARED_ADMIN_PASSWORD},
+                headers=Constants.HEADERS,
+                timeout=aiohttp.ClientTimeout(total=10),
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    return None
+                data = await response.json()
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+
+        if not isinstance(data, dict):
+            return None
+        row = cast(Dict[str, Any], data)
+        if (
+            row.get("discordId") == discord_id
+            and row.get("keySuffix") == suffix
+            and row.get("active") is False
+        ):
+            return ApiKeyDetails.from_row(row)
+        return None
 
     async def link_developer_api_keys(
         self, developer: str, discord_user_id: int, created_at: Optional[str] = None

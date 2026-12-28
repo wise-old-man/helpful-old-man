@@ -311,15 +311,17 @@ async def update_ticket_for_user(
     return message
 
 
-async def mod_check(interaction: discord.Interaction[commands.Bot]) -> bool:
+async def mod_check(
+    interaction: discord.Interaction[commands.Bot], *, ephemeral: bool = True
+) -> bool:
     assert isinstance(interaction.user, discord.Member)
 
     if not any(r.id == Config.HOM_MOD_ROLE for r in interaction.user.roles):
         denied = f"{Constants.DENIED} You are not allowed to do that."
         if interaction.response.is_done():
-            await interaction.followup.send(denied, ephemeral=True)
+            await interaction.followup.send(denied, ephemeral=ephemeral)
         else:
-            await interaction.response.send_message(denied, ephemeral=True)
+            await interaction.response.send_message(denied, ephemeral=ephemeral)
 
         return False
 
