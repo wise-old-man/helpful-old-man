@@ -133,8 +133,8 @@ key. The moderator log records the project, developer and delivery status.
 Deploy [WOM #2088](https://github.com/wise-old-man/wise-old-man/pull/2088)
 before switching commands. HOM uses `POST /developers/:discordId/api-keys`
 with the selected member's username and the shared admin password. Set
-`HOM_API_CONSUMER_ROLE` to the API Consumer role ID in your test server
-(the default is the WOM server role). Give HOM Manage Roles and place its
+`HOM_API_CONSUMER_ROLE` in `.env` to your server’s API Consumer role ID.
+HOM requires this value at startup. Give HOM Manage Roles and place its
 role above API Consumer. Run `!sync` after deployment.
 
 ## Link API key developers
