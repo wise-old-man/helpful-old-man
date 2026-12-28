@@ -105,23 +105,28 @@ class ApiKeys(commands.Cog):
         project: app_commands.Range[str, 1, 100],
         requester: discord.Member,
     ) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
         if not await utils.mod_check(interaction):
             return
 
         project = project.strip()
         if not project or requester.bot:
-            await interaction.followup.send(
+            await interaction.response.send_message(
                 "Provide a project name and select a human developer.", ephemeral=True
             )
             return
 
+        # Discord preserves the initial response visibility when editing the embed.
+        await interaction.response.defer(thinking=True)
+
+        async def private_error(reason: str) -> None:
+            await interaction.delete_original_response()
+            await interaction.followup.send(reason, ephemeral=True)
+
         try:
-            dm = await requester.send("Generating your Wise Old Man API key…")
+            dm = await requester.send("Generating API key...")
         except discord.HTTPException:
-            await interaction.followup.send(
+            await private_error(
                 f"Could not DM {requester.mention}. Ask them to enable DMs. No key was created.",
-                ephemeral=True,
             )
             return
 
@@ -132,46 +137,66 @@ class ApiKeys(commands.Cog):
                 await dm.edit(content="Could not confirm API key creation. Contact a moderator.")
             except discord.HTTPException:
                 pass
-            await interaction.followup.send(
+            await private_error(
                 "Could not confirm key creation. Check the developer’s keys before retrying.",
-                ephemeral=True,
             )
             return
 
         name = discord.utils.escape_markdown(project)
+        warnings: t.List[str] = []
+        code_project = project.replace("`", "ˋ")
+        message = (
+            f"**API Key Created**\nProject: `{code_project}`\n"
+            f"Requested by: {requester.mention}, `{requester.id}`, `{requester.name}`"
+        )
         try:
             await dm.edit(
                 content=(
-                    f"Wise Old Man API key for **{name}**:\n`{key}`\n\n"
+                    f"Wise Old Man API key for `{code_project}`:\n`{key}`\n\n"
                     "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
                 ),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except discord.HTTPException:
-            result = "Key created but DM delivery failed. Revoke the key before retrying."
+            warnings.append("Key created but DM delivery failed. Revoke the key before retrying.")
+            message += "\nDM delivery failed."
+            delivered = False
         else:
-            result = "Key created and delivered by DM."
+            delivered = True
             role = requester.guild.get_role(Config.HOM_API_CONSUMER_ROLE)
             if role is None:
-                result += " The API Consumer role is not configured correctly."
+                warnings.append("The API Consumer role is not configured correctly.")
             elif role not in requester.roles:
                 try:
                     await requester.add_roles(role, reason="Received a Wise Old Man API key")
                 except discord.HTTPException:
-                    result += " Could not assign the API Consumer role. Assign it manually."
+                    warnings.append("Could not assign the API Consumer role. Assign it manually.")
 
-        message = f"**{name}** for {requester.mention} (`{requester.name}`) — {result}"
         try:
             logged = await utils.send_log_message(
-                interaction, message, mod=interaction.user, title="API Key Created"
+                interaction, message, mod=interaction.user, use_mod_username=True
             )
         except discord.HTTPException:
             logged = None
         if logged is None:
-            message += " Could not write to the moderator log."
-        await interaction.followup.send(
-            message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            warnings.append("Could not write to the moderator log.")
+
+        if not delivered:
+            await private_error(" ".join(warnings))
+            return
+
+        await interaction.edit_original_response(
+            embed=discord.Embed(
+                color=0x64D85B,
+                description=(
+                    f'✅ API key created for "{name}". '
+                    f"A DM has been sent to {requester.mention}."
+                ),
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
+        if warnings:
+            await interaction.followup.send(" ".join(warnings), ephemeral=True)
 
     @app_commands.guild_only()  # type: ignore
     @app_commands.describe(

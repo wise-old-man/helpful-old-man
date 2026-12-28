@@ -315,10 +315,11 @@ async def mod_check(interaction: discord.Interaction[commands.Bot]) -> bool:
     assert isinstance(interaction.user, discord.Member)
 
     if not any(r.id == Config.HOM_MOD_ROLE for r in interaction.user.roles):
-        await interaction.followup.send(
-            f"{Constants.DENIED} You are not allowed to do that.",
-            ephemeral=True,
-        )
+        denied = f"{Constants.DENIED} You are not allowed to do that."
+        if interaction.response.is_done():
+            await interaction.followup.send(denied, ephemeral=True)
+        else:
+            await interaction.response.send_message(denied, ephemeral=True)
 
         return False
 
@@ -331,13 +332,14 @@ async def send_log_message(
     mod: t.Union[discord.User, discord.ClientUser, discord.Member, None] = None,
     channel: t.Optional[discord.TextChannel] = None,
     title: t.Optional[str] = None,
+    use_mod_username: bool = False,
 ) -> t.Optional[discord.Message]:
     assert interaction.guild
 
     log_channel = get_channel(interaction.guild, Config.HOM_MOD_LOG_CHANNEL)
     embed = discord.Embed(title=title, description=content)
     if mod:
-        embed.set_footer(text=f"Mod: {mod.display_name}")
+        embed.set_footer(text=f"Mod: {mod.name if use_mod_username else mod.display_name}")
 
     file: t.Optional[discord.File] = None
 
