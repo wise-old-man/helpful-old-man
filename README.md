@@ -155,72 +155,23 @@ key, posts the confirmed count in the channel and lists the revoked projects
 in the moderator log.
 Keys created after the lookup and the API Consumer role are left alone.
 
-## Link API key developers
+## Revoke keys for server leavers
 
-Moderators can run `/link-user-api-keys developers:<devs.csv> api_consumer_role:<role>`
-and select the server's API Consumer role directly in the command. No role ID
-environment variable is needed. Upload a UTF-8 CSV containing a `developer` column.
-The bot fetches the server's members and
-matches exact, case-sensitive usernames or legacy `name#1234` tags. It does not
-match nicknames, display names, or guess old usernames. Duplicate CSV values are
-processed once. Ambiguous matches are skipped. The bot re-fetches each matched
-member and adds the API Consumer role if missing before sending the key update.
-If adding the role fails, that member's keys are not updated. The bot needs
-Manage Roles permission and a role above the API Consumer role to assign it.
+Moderators can run `/revoke-server-leavers discord_ids:<file.csv>` to preview
+revocations. Attach a UTF-8 CSV up to 1 MiB with one ID column named `discordId`,
+`discord_id` or `requested_by`. Only the ID column is needed. Keep IDs as text
+to avoid spreadsheet rounding. HOM checks each distinct ID once, skips blank
+and null IDs, and stops on invalid IDs before revoking any keys.
 
-The command defaults to `dry_run:True`: it makes no API update requests or role changes and
-reports how many users would be linked, along with names and reasons for those
-who would not. It also reports how many users would receive the missing role and
-attaches the full results CSV. The preview checks Discord matches and roles; it cannot
-verify database key counts. Use `dry_run:False` explicitly to apply the updates.
-Developer names are sorted alphabetically (ignoring case for sorting, preserving
-case for matching). Set `counts_only:True` to show one category-count summary
-instead of individual username messages; the full sorted CSV is still attached.
+The private preview shows Discord IDs, recorded usernames and eligible key counts.
+Only users Discord confirms are absent from this server qualify. HOM looks up
+their keys using the existing WOM developer endpoint. It skips inactive keys,
+master keys and keys with ambiguous active suffixes. Large previews appear in
+a text attachment. A failed lookup or a scan exceeding five minutes stops the
+run before any revocations.
 
-The command calls the admin-only `PUT /api-keys/developer/:developer` endpoint,
-URL-encoding the developer name and sending the member's ID as
-`developerDiscordId`. This updates all matching API key rows, including revoked
-keys, and replaces previous links. The backend migration and endpoint must be
-available at `HOM_BASE_API_URL`. The bot needs Server Members Intent enabled.
-The ephemeral results CSV lists linked, skipped, failed, and unprocessed rows.
-A failed/unconfirmed API request stops the run; earlier updates remain applied.
-The summary counts unique users given the role (or needing it in dry run), and
-the CSV's `roleAction` column records each developer's role outcome. Successfully
-added roles remain assigned if a later API update fails or finds no matching keys.
-
-For this one-time backfill, the command also reads member-role audit entries
-before changing any roles or keys. It uses each matched user's earliest retained
-addition of the selected API Consumer role as an estimate of key creation time,
-and sends that UTC timestamp as `createdAt` alongside `developerDiscordId`.
-The backend PUT endpoint is assumed to accept `createdAt`. The same date applies
-to all API key rows matching that developer. If no date is found, `createdAt` is
-omitted from the request and left unchanged. Audit entries are retained for only
-45 days; older dates cannot be recovered this way. The bot requires View Audit
-Log permission. Failed audit retrieval aborts before making any changes.
-Dry runs show date counts and include the proposed `createdAt` in the results CSV.
-
-## Audit API moderator logs
-
-Moderators can run `/audit-mod-logs channel:<channel>` to scan bot messages in
-the selected text channel, up to the time the command was invoked. A message
-matches if its content or any embed title/description contains `api`, and none
-of those contain `channel` or `for user` (all comparisons ignore case).
-The public response in the channel where the command was invoked includes the
-match count, scan duration in minutes and seconds, the earliest and latest matching
-messages with timestamps and links, and a text attachment containing matching
-messages in chronological order. Each entry includes the message link, timestamp,
-bot identity, full message content, and each embed's title, description, fields,
-URL, author, and footer where present. The attachment is built in memory and
-is not saved to disk. Both the moderator and bot need View Channel and Read
-Message History permissions. Interrupted scans or scans exceeding 12 minutes
-are explicitly reported as incomplete.
-One private status message updates every 2,500 processed messages with the
-processed and matching counts, then updates once more when the scan finishes.
-Discord does not provide the total channel message count, so progress has no denominator.
-The final summary, attachments, and any upload-failure notices are public so they
-remain accessible after the command finishes; progress updates remain private.
-The summary is sent separately from attachments. Reports exceeding Discord's
-interaction upload limit are split into numbered text files at complete line
-boundaries, with each part uploaded separately. If an upload is rejected, the
-bot reports which part failed and how many parts were delivered; the summary
-remains available. All parts are built in memory and never saved to disk.
+To apply changes, reattach the CSV and set `apply:True`. Review the new
+preview and confirm within 60 seconds. HOM rechecks each user's membership before
+revoking the listed keys. It skips anyone who rejoined or whose membership cannot
+be verified. Results are private and copied to the moderator log. If a run stops
+early, run another preview to check which keys remain active.

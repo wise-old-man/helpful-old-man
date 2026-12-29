@@ -14,80 +14,7 @@ from hom import utils
 from hom.bot import Bot
 from hom.config import Config
 from hom.wom import ApiKeyDetails
-
-MAX_CSV_BYTES = 1024 * 1024
-MAX_DEVELOPERS = 5000
-
-
-def read_developers(data: bytes) -> t.List[str]:
-    """Validate the entire CSV before making any changes; preserve exact names."""
-    if len(data) > MAX_CSV_BYTES:
-        raise ValueError("The CSV must be no larger than 1 MiB.")
-    try:
-        reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")), strict=True)
-        if not reader.fieldnames or reader.fieldnames.count("developer") != 1:
-            raise ValueError("The CSV must contain a developer column.")
-        developers: t.Dict[str, None] = {}
-        for row in reader:
-            developer = row.get("developer")
-            if not developer or None in row:
-                raise ValueError("Every CSV row must contain a non-empty developer value.")
-            developers[developer] = None
-            if len(developers) > MAX_DEVELOPERS:
-                raise ValueError(f"The CSV may contain at most {MAX_DEVELOPERS} developers.")
-        if not developers:
-            raise ValueError("The CSV contains no developers.")
-        return sorted(developers, key=lambda name: (name.casefold(), name))
-    except (UnicodeDecodeError, csv.Error) as error:
-        raise ValueError("Upload a valid UTF-8 CSV with a developer column.") from error
-
-
-def member_names(member: discord.Member) -> t.Set[str]:
-    names = {member.name}
-    if member.discriminator != "0":
-        names.add(str(member))
-    return names
-
-
-def match_developers(
-    developers: t.List[str], members: t.List[discord.Member]
-) -> t.Dict[str, t.List[discord.Member]]:
-    matches: t.Dict[str, t.List[discord.Member]] = {name: [] for name in developers}
-    for member in members:
-        for name in member_names(member):
-            if name in matches:
-                matches[name].append(member)
-    return matches
-
-
-async def find_role_addition_dates(
-    guild: discord.Guild,
-    role_id: int,
-    user_ids: t.Set[int],
-    before: datetime.datetime,
-) -> t.Dict[int, datetime.datetime]:
-    """Find the earliest retained addition of the selected role for each matched user."""
-    dates: t.Dict[int, datetime.datetime] = {}
-    if not user_ids:
-        return dates
-    async for entry in guild.audit_logs(
-        limit=None,
-        action=discord.AuditLogAction.member_role_update,
-        before=before,
-        oldest_first=True,
-    ):
-        if entry.target is None:
-            continue
-        user_id = int(entry.target.id)
-        if user_id not in user_ids:
-            continue
-        added_roles: t.List[discord.Role] = getattr(entry.after, "roles", [])
-        if not any(role.id == role_id for role in added_roles):
-            continue
-        previous = dates.get(user_id)
-        if previous is None or entry.created_at < previous:
-            dates[user_id] = entry.created_at
-    return dates
+from hom.wom import WomClient
 
 
 def valid_discord_id(value: str) -> bool:
@@ -98,6 +25,75 @@ def valid_discord_id(value: str) -> bool:
         and not value.startswith("0")
         and int(value) < 2**64
     )
+
+
+def read_discord_ids(data: bytes) -> t.List[str]:
+    """Validate the complete CSV before checking members or modifying keys."""
+    try:
+        rows = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
+        header = next(rows, None) or []
+        columns = [
+            index
+            for index, name in enumerate(header)
+            if name.strip().casefold() in {"discordid", "discord_id", "requested_by"}
+        ]
+        if len(columns) != 1:
+            raise ValueError(
+                "Include exactly one Discord ID column (discordId, discord_id or requested_by)."
+            )
+        ids: t.Dict[str, None] = {}
+        for row in rows:
+            if not row:
+                continue
+            if len(row) != len(header):
+                raise ValueError(f"Unexpected column count on line {rows.line_num}.")
+            value = row[columns[0]].strip()
+            if not value or value.casefold() == "null":
+                continue
+            if not valid_discord_id(value):
+                raise ValueError(f"Invalid Discord ID on line {rows.line_num}.")
+            ids[value] = None
+    except (UnicodeDecodeError, csv.Error) as error:
+        raise ValueError("Upload a valid UTF-8 CSV file.") from error
+    if not ids:
+        raise ValueError("The CSV contains no Discord IDs.")
+    return list(ids)
+
+
+class Leaver(t.NamedTuple):
+    discord_id: str
+    username: str
+    suffixes: t.List[str]
+
+
+async def has_left(guild: discord.Guild, discord_id: str) -> bool:
+    """Only Discord's Unknown Member response confirms absence."""
+    try:
+        await guild.fetch_member(int(discord_id))
+    except discord.NotFound as error:
+        if error.code != 10007:
+            raise
+        return True
+    return False
+
+
+async def find_leavers(
+    guild: discord.Guild, wom: WomClient, discord_ids: t.Sequence[str]
+) -> t.List[Leaver]:
+    leavers: t.List[Leaver] = []
+    for discord_id in discord_ids:
+        if guild.get_member(int(discord_id)) or not await has_left(guild, discord_id):
+            continue
+        developer = await wom.developer_api_keys(discord_id)
+        if developer is None:
+            raise ValueError(f"Could not check API keys for {discord_id}.")
+        active = [key for key in developer.keys if key.active]
+        counts = Counter(key.suffix for key in active)
+        suffixes = [key.suffix for key in active if not key.master and counts[key.suffix] == 1]
+        if suffixes:
+            username = developer.usernames[0] if developer.usernames else "Unknown"
+            leavers.append(Leaver(discord_id, username, suffixes))
+    return leavers
 
 
 def format_developer(discord_id: str, usernames: t.List[str]) -> str:
@@ -476,277 +472,150 @@ class ApiKeys(commands.Cog):
 
     @app_commands.guild_only()  # type: ignore
     @app_commands.describe(
-        developers="UTF-8 CSV containing a developer column (for example devs.csv).",
-        api_consumer_role="The API Consumer role to check and assign to matched users.",
-        dry_run="Preview matches without updating keys (default: True). Set False to apply updates.",
-        counts_only="Show category totals instead of individual usernames (default: False).",
+        discord_ids="UTF-8 CSV with a discordId, discord_id or requested_by column (up to 1 MiB).",
+        apply="Request confirmation to revoke the listed keys. Defaults to preview only.",
     )
     @app_commands.command(
-        name="link-user-api-keys",
-        description="[Mod 🔒]: Link Discord users to their API keys.",
+        name="revoke-server-leavers",
+        description="[Mod 🔒]: Preview or revoke API keys for users who left this server.",
     )
-    async def link_user_api_keys(
+    async def revoke_server_leavers(
         self,
         interaction: discord.Interaction[commands.Bot],
-        developers: discord.Attachment,
-        api_consumer_role: discord.Role,
-        dry_run: bool = True,
-        counts_only: bool = False,
+        discord_ids: discord.Attachment,
+        apply: bool = False,
     ) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-
         if not await utils.mod_check(interaction):
             return
-
         assert interaction.guild
         guild = interaction.guild
-        if not guild.me.guild_permissions.view_audit_log:
-            await interaction.followup.send(
-                "I need the View Audit Log permission to run this command. "
-                "No API keys or roles were changed.",
-                ephemeral=True,
-            )
-            return
-        role_id = api_consumer_role.id
-        if guild.get_role(role_id) is None:
-            await interaction.followup.send(
-                "The selected API Consumer role is no longer available in this server.",
-                ephemeral=True,
-            )
-            return
         if guild.id in self.running_guilds:
-            await interaction.followup.send(
-                "A linking run is already in progress.", ephemeral=True
+            await interaction.response.send_message(
+                "A server leaver check is already running.", ephemeral=True
             )
             return
-
         self.running_guilds.add(guild.id)
         try:
-            await self.link_users(interaction, developers, guild, role_id, dry_run, counts_only)
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            try:
+                if discord_ids.size > 1024 * 1024:
+                    raise ValueError("Upload a CSV no larger than 1 MiB.")
+                ids = read_discord_ids(await discord_ids.read())
+                leavers = await asyncio.wait_for(
+                    find_leavers(guild, t.cast(Bot, interaction.client).wom, ids), timeout=300
+                )
+            except (discord.HTTPException, asyncio.TimeoutError, ValueError) as error:
+                reason = (
+                    str(error)
+                    if isinstance(error, ValueError)
+                    else "Could not download the CSV or complete the membership checks."
+                )
+                await interaction.edit_original_response(content=f"{reason} No keys were revoked.")
+                return
+            await self.review_leavers(interaction, leavers, apply)
         finally:
             self.running_guilds.discard(guild.id)
 
-    async def link_users(
+    async def review_leavers(
         self,
         interaction: discord.Interaction[commands.Bot],
-        attachment: discord.Attachment,
-        guild: discord.Guild,
-        role_id: int,
-        dry_run: bool = True,
-        counts_only: bool = False,
+        leavers: t.List[Leaver],
+        apply: bool,
     ) -> None:
-        started_at = datetime.datetime.now(datetime.timezone.utc)
-        try:
-            if attachment.size > MAX_CSV_BYTES:
-                raise ValueError("The CSV must be no larger than 1 MiB.")
-            developers = read_developers(await attachment.read())
-        except (ValueError, discord.HTTPException) as error:
-            message = (
-                str(error) if isinstance(error, ValueError) else "Could not download the CSV."
-            )
-            await interaction.followup.send(message, ephemeral=True)
-            return
-
-        async def fetch_members() -> t.List[discord.Member]:
-            return [member async for member in guild.fetch_members(limit=None)]
-
-        try:
-            members = await asyncio.wait_for(fetch_members(), timeout=120)
-        except (discord.HTTPException, discord.ClientException, asyncio.TimeoutError):
-            await interaction.followup.send(
-                "Could not fetch the server members. Check the bot's Server Members Intent. "
-                "No API keys were changed.",
-                ephemeral=True,
+        if not leavers:
+            await interaction.edit_original_response(
+                content="No server leavers with eligible active keys."
             )
             return
 
-        matches = match_developers(developers, members)
-        matched_ids = {candidates[0].id for candidates in matches.values() if len(candidates) == 1}
-        try:
-            role_dates = await asyncio.wait_for(
-                find_role_addition_dates(guild, role_id, matched_ids, started_at), timeout=120
-            )
-        except (discord.HTTPException, asyncio.TimeoutError):
-            await interaction.followup.send(
-                "Could not read the server audit log. Check the bot's View Audit Log permission. "
-                "No API keys or roles were changed.",
-                ephemeral=True,
-            )
-            return
-        bot = t.cast(Bot, interaction.client)
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["developer", "status", "developerDiscordId", "updatedCount"])
-        linked = updated = skipped = 0
-        role_added: t.Set[int] = set()
-        role_needed: t.Set[int] = set()
-        role_actions: t.Dict[str, str] = {}
-        creation_dates: t.Dict[str, str] = {}
-        users_with_dates: t.Set[int] = set()
-        users_without_dates: t.Set[int] = set()
-        stopped = False
-        deadline = time.monotonic() + 600
-        for developer in developers:
-            candidates = matches[developer]
-            if stopped or time.monotonic() >= deadline:
-                stopped = True
-                writer.writerow([developer, "not_processed", "", ""])
-                continue
-            if len(candidates) != 1:
-                skipped += 1
-                status = "no_username_match" if not candidates else "ambiguous_username"
-                writer.writerow([developer, status, "", ""])
-                continue
-            try:
-                member = await guild.fetch_member(candidates[0].id)
-            except discord.NotFound:
-                skipped += 1
-                writer.writerow([developer, "member_left", "", ""])
-                continue
-            except discord.HTTPException:
-                stopped = True
-                writer.writerow([developer, "member_fetch_failed", "", ""])
-                continue
-            if developer not in member_names(member):
-                skipped += 1
-                writer.writerow([developer, "username_changed", "", ""])
-                continue
-            role_date = role_dates.get(member.id)
-            if role_date is not None:
-                creation_dates[developer] = role_date.isoformat(timespec="milliseconds").replace(
-                    "+00:00", "Z"
-                )
-                users_with_dates.add(member.id)
-            else:
-                users_without_dates.add(member.id)
-            if not any(role.id == role_id for role in member.roles):
-                if member.id in role_added:
-                    role_actions[developer] = "added_earlier_in_run"
-                elif dry_run:
-                    role_needed.add(member.id)
-                    role_actions[developer] = "would_add"
-                else:
-                    role = guild.get_role(role_id)
-                    if role is None:
-                        stopped = True
-                        writer.writerow([developer, "role_unavailable", member.id, ""])
-                        role_actions[developer] = "failed"
-                        continue
-                    try:
-                        await member.add_roles(role, reason="Linking API key developer from CSV")
-                    except discord.HTTPException:
-                        skipped += 1
-                        writer.writerow([developer, "role_add_failed", member.id, ""])
-                        role_actions[developer] = "failed_or_unconfirmed"
-                        continue
-                    role_added.add(member.id)
-                    role_actions[developer] = "added"
-            else:
-                role_actions[developer] = "already_has_role"
-            if dry_run:
-                linked += 1
-                writer.writerow([developer, "would_link", member.id, ""])
-                continue
-            if developer in creation_dates:
-                count = await bot.wom.link_developer_api_keys(
-                    developer, member.id, created_at=creation_dates[developer]
-                )
-            else:
-                count = await bot.wom.link_developer_api_keys(developer, member.id)
-            if count is None:
-                # A timeout may follow a committed update. Stop without blindly retrying.
-                stopped = True
-                writer.writerow([developer, "api_failed_or_unconfirmed", member.id, ""])
-            elif count == 0:
-                skipped += 1
-                writer.writerow([developer, "no_api_keys_found", member.id, 0])
-            else:
-                linked += 1
-                updated += count
-                writer.writerow([developer, "linked", member.id, count])
-
-        notice = (
-            "Stopped early; see the report for failed or unprocessed rows. " if stopped else ""
+        count = sum(len(user.suffixes) for user in leavers)
+        heading = f"API keys to revoke: {count}. Server leavers: {len(leavers)}."
+        lines = [
+            f"{user.discord_id} ({' '.join(user.username.split())}) — keys: {len(user.suffixes)}"
+            for user in leavers
+        ]
+        view = RevokeConfirmation(interaction.user.id) if apply else None
+        heading += (
+            " Confirm within 60 seconds. This cannot be undone."
+            if apply
+            else " Preview only. No keys were revoked."
         )
-        if dry_run:
-            summary = (
-                f"**Dry run:** {linked} users would be linked; {skipped} skipped. "
-                f"Would add the API Consumer role to {len(role_needed)} users. "
-                "No API keys were changed and no roles were added. This checks server matches; "
-                "it does not check whether those developers have keys in the database."
-            )
+        report = "\n".join(lines)
+        attachments: t.List[discord.File] = []
+        if len(heading) + len(report) + 10 <= 2000:
+            heading += "\n```\n" + report.replace("`", "ˋ") + "\n```"
         else:
-            summary = (
-                f"Linked {linked} developers ({updated} API key rows); skipped {skipped}. "
-                f"Added the API Consumer role to {len(role_added)} users. "
-                "Updates include revoked keys and replace any previous developerDiscordId values."
+            attachments.append(discord.File(io.BytesIO(report.encode()), filename="leavers.txt"))
+        await interaction.edit_original_response(
+            content=heading,
+            attachments=attachments,
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        if view is None:
+            return
+        if await view.wait() or not view.confirmed:
+            await interaction.edit_original_response(
+                content="Cancelled or expired. No keys were revoked.", view=None, attachments=[]
             )
-        summary += (
-            f"\nAudit log: {len(users_with_dates)} matched users have a role-addition date; "
-            f"{len(users_without_dates)} have no retained date (createdAt left unchanged). "
-            "Dates use the earliest retained addition of the selected role as a creation-date estimate. "
-            "Discord retains audit entries for 45 days."
+            return
+
+        assert interaction.guild
+        await interaction.edit_original_response(
+            content="Rechecking membership and revoking keys…", view=None, attachments=[]
         )
-        rows = list(csv.reader(io.StringIO(output.getvalue())))
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(rows[0] + ["roleAction", "createdAt"])
-        writer.writerows(
-            row + [role_actions.get(row[0], "not_checked"), creation_dates.get(row[0], "")]
-            for row in rows[1:]
-        )
-        csv_content = output.getvalue()
-        skipped_lines: t.List[str] = []
-        reasons = {
-            "no_username_match": "not found in server (possibly renamed or left)",
-            "ambiguous_username": "multiple username matches",
-            "member_left": "no longer in server",
-            "member_fetch_failed": "could not recheck member",
-            "username_changed": "username changed during this run",
-            "role_add_failed": "could not add API Consumer role; keys not updated",
-            "role_unavailable": "API Consumer role no longer exists",
-            "no_api_keys_found": "no API keys found for this developer",
-            "api_failed_or_unconfirmed": "API update failed or could not be confirmed",
-            "not_processed": "not processed because the run stopped early",
-        }
-        status_counts: t.Counter[str] = Counter()
-        for row in csv.DictReader(io.StringIO(csv_content)):
-            status_counts[row["status"]] += 1
-            if row["status"] in {"linked", "would_link"}:
+        wom = t.cast(Bot, interaction.client).wom
+        revoked = 0
+        results: t.List[str] = []
+        deadline = time.monotonic() + 420
+        for user in leavers:
+            try:
+                if time.monotonic() >= deadline:
+                    break
+                absent = await has_left(interaction.guild, user.discord_id)
+            except (discord.HTTPException, asyncio.TimeoutError):
+                results.append(f"{user.discord_id}: membership check failed, skipped")
                 continue
-            if counts_only:
+            if not absent:
+                results.append(f"{user.discord_id}: rejoined, skipped")
                 continue
-            name = discord.utils.escape_markdown(row["developer"][:200].replace("\n", "\\n"))
-            skipped_lines.append(f"- {name}: {reasons[row['status']]}")
-        if counts_only:
-            summary += "\n\n**Result counts:**\n" + "\n".join(
-                f"- {reason[0].upper() + reason[1:]}: {status_counts[status]}"
-                for status, reason in reasons.items()
-            )
-        report = discord.File(
-            io.BytesIO(csv_content.encode("utf-8-sig")), filename="api-key-link-results.csv"
-        )
-        try:
-            await interaction.followup.send(
-                notice + summary,
-                file=report,
-                ephemeral=True,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        finally:
-            report.close()
-        if skipped_lines:
-            message = "**Users not linked:**\n"
-            for line in skipped_lines:
-                if len(message) + len(line) + 1 > 1900:
-                    await interaction.followup.send(
-                        message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
-                    )
-                    message = "**Users not linked (continued):**\n"
-                message += line + "\n"
-            await interaction.followup.send(
-                message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
-            )
+            confirmed = 0
+            for suffix in user.suffixes:
+                if time.monotonic() >= deadline:
+                    break
+                if await wom.revoke_api_key(user.discord_id, suffix) is not None:
+                    confirmed += 1
+            revoked += confirmed
+            results.append(f"{user.discord_id}: {confirmed}/{len(user.suffixes)} confirmed")
+
+        summary = f"Confirmed {revoked} of {count} API key revocations for server leavers."
+        if len(results) < len(leavers):
+            summary += f" Time limit reached. {len(leavers) - len(results)} users not processed."
+        if revoked < count:
+            summary += " Run a new preview to check remaining keys."
+        pages = [summary]
+        for line in results:
+            if len(pages[-1]) + len(line) + 1 > 1900:
+                pages.append("")
+            pages[-1] += "\n" + line
+        for index, page in enumerate(pages):
+            if index == 0:
+                await interaction.edit_original_response(content=page)
+            else:
+                await interaction.followup.send(page, ephemeral=True)
+            try:
+                logged = await utils.send_log_message(
+                    interaction,
+                    "**Server leaver API keys**\n" + page,
+                    mod=interaction.user,
+                    use_mod_username=True,
+                )
+            except discord.HTTPException:
+                logged = None
+            if logged is None:
+                await interaction.followup.send(
+                    "Could not write to the moderator log.", ephemeral=True
+                )
 
 
 async def setup(bot: Bot) -> None:
