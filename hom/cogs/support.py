@@ -12,9 +12,12 @@ from discord.ext import commands
 from hom import utils
 from hom.bot import Bot
 from hom.cogs import views
+from hom.cogs.api_keys import format_developer
 from hom.cogs.api_keys import has_left
+from hom.cogs.api_keys import send_revocation_log
 from hom.config import Config
 from hom.config import Constants
+from hom.wom import ApiKeyDetails
 
 __all__ = ("Support",)
 
@@ -87,7 +90,6 @@ class Support(commands.GroupCog, name="support"):
         embed.add_field(name="API Consumer role", value=role_status)
 
         developer = await self.bot.wom.developer_api_keys(discord_id)
-        attempted = False
         if developer is None:
             logging.warning("API key lookup failed for departing user %s", discord_id)
             embed.title = "API Key Lookup Failed"
@@ -103,9 +105,11 @@ class Support(commands.GroupCog, name="support"):
                 embed.add_field(name="Active API keys", value="0")
                 embed.set_footer(text="No action was required.")
             else:
-                attempted = await self.revoke_departure_keys(guild, discord_id, suffixes, embed)
+                target = format_developer(discord_id, developer.usernames or [user.name])
+                if await self.revoke_departure_keys(guild, discord_id, suffixes, target, embed):
+                    return
 
-        if not attempted and not had_role:
+        if not had_role:
             return
 
         log_channel = utils.get_channel(guild, Config.HOM_MOD_LOG_CHANNEL)
@@ -118,7 +122,12 @@ class Support(commands.GroupCog, name="support"):
             logging.exception("Could not log departure %s: %s", discord_id, embed.title)
 
     async def revoke_departure_keys(
-        self, guild: discord.Guild, discord_id: str, suffixes: t.List[str], embed: discord.Embed
+        self,
+        guild: discord.Guild,
+        discord_id: str,
+        suffixes: t.List[str],
+        target: str,
+        embed: discord.Embed,
     ) -> bool:
         """Update the departure report and return whether a revocation was attempted."""
         try:
@@ -138,30 +147,26 @@ class Support(commands.GroupCog, name="support"):
 
         # WOM cannot distinguish active keys sharing a suffix for the same user.
         unique = [suffix for suffix, count in Counter(suffixes).items() if count == 1]
-        confirmed = 0
+        projects: t.List[ApiKeyDetails] = []
         for suffix in unique:
-            if await self.bot.wom.revoke_api_key(discord_id, suffix) is not None:
-                confirmed += 1
+            revoked = await self.bot.wom.revoke_api_key(discord_id, suffix)
+            if revoked is not None:
+                projects.append(revoked)
 
-        embed.add_field(name="API keys revoked", value=f"{confirmed}/{len(suffixes)}")
-        if confirmed == len(suffixes):
-            embed.title = "API Keys Automatically Revoked"
-            embed.colour = discord.Colour(Constants.ORANGE)
-        else:
+        failed = len(suffixes) - len(projects)
+        if failed:
             logging.warning(
                 "Confirmed %s of %s revocations for departing user %s",
-                confirmed,
+                len(projects),
                 len(suffixes),
                 discord_id,
             )
-            embed.title = "API Key Revocation Failed"
-            embed.colour = discord.Colour(Constants.RED)
-            embed.add_field(
-                name="Manual review required",
-                value="Some keys were ambiguous or unconfirmed. Use `/view-api-keys` to investigate.",
-                inline=False,
-            )
-        return bool(unique)
+        if not unique:
+            embed.set_footer(text="Ambiguous API key suffixes. Check /view-api-keys.")
+            return False
+        if not await send_revocation_log(guild, target, projects, failed, guild.me.name):
+            logging.warning("Could not log automatic API key revocations for %s", discord_id)
+        return True
 
     @commands.Cog.listener()
     async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:

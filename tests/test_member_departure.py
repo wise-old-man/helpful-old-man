@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import discord
 
+from hom.cogs.api_keys import send_revocation_log
 from hom.cogs.support import Support
 from hom.config import Config
 from hom.config import Constants
@@ -18,6 +19,7 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         self.bot = Mock()
         self.support = Support(self.bot)
         self.guild = self.bot.get_guild.return_value
+        self.guild.me.name = "Helpful Old Man"
         self.guild.fetch_member = AsyncMock(
             side_effect=discord.NotFound(Mock(status=404), {"code": 10007})
         )
@@ -34,7 +36,9 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         ]
         self.wom = self.bot.wom
         self.wom.developer_api_keys = AsyncMock(return_value=DeveloperKeys([], self.keys))
-        self.wom.revoke_api_key = AsyncMock()
+        self.wom.revoke_api_key = AsyncMock(
+            side_effect=[key._replace(active=False) for key in self.keys if key.active]
+        )
 
     async def run_departure(self):
         await self.support.revoke_departing_member_keys(self.payload)
@@ -55,6 +59,28 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fields["API Consumer role"], role)
         return fields
 
+    def revocation_report(self):
+        self.channel.send.assert_awaited_once()
+        embed = self.channel.send.await_args.kwargs["embed"]
+        self.assertIsNone(embed.title)
+        self.assertEqual(embed.footer.text, "Mod: Helpful Old Man")
+        self.assertIn(
+            f"Developer: <@{self.user_id}>, `{self.user_id}`, `example`", embed.description
+        )
+        self.assertNotIn("left the server", embed.description)
+        return embed.description
+
+    async def test_manual_and_automatic_log_match(self):
+        await self.run_departure()
+        automatic = self.revocation_report()
+        self.channel.send.reset_mock()
+        target = f"<@{self.user_id}>, `{self.user_id}`, `example`"
+        await send_revocation_log(self.guild, target, self.keys[:2], 0, "moderator")
+        self.channel.send.assert_awaited_once()
+        manual = self.channel.send.await_args.kwargs["embed"]
+        self.assertEqual(manual.description, automatic)
+        self.assertEqual(manual.footer.text, "Mod: moderator")
+
     async def test_uncached_user_all_active_keys(self):
         await self.run_departure()
         self.wom.developer_api_keys.assert_awaited_once_with(self.user_id)
@@ -62,18 +88,21 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
             self.wom.revoke_api_key.await_args_list,
             [call(self.user_id, "abcd"), call(self.user_id, "wxyz")],
         )
-        fields = self.report("API Keys Automatically Revoked", "Unknown", Constants.ORANGE)
-        self.assertEqual(fields["API keys revoked"], "2/2")
+        report = self.revocation_report()
+        self.assertIn("**API Keys Revoked**", report)
+        self.assertIn("Project: `Project` (`…abcd`)", report)
+        self.assertIn("Project: `Master` (`…wxyz`)", report)
+        self.assertNotIn("Old", report)
 
     async def test_consumer_success(self):
         self.cached_member()
         await self.run_departure()
-        self.report("API Keys Automatically Revoked", "Yes", Constants.ORANGE)
+        self.assertIn("**API Keys Revoked**", self.revocation_report())
 
     async def test_non_consumer_success(self):
         self.cached_member(False)
         await self.run_departure()
-        self.report("API Keys Automatically Revoked", "No", Constants.ORANGE)
+        self.assertIn("**API Keys Revoked**", self.revocation_report())
 
     async def test_failed_lookup_for_consumer(self):
         self.cached_member()
@@ -85,11 +114,12 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
 
     async def test_all_revocations_failed_without_role(self):
         self.cached_member(False)
-        self.wom.revoke_api_key.return_value = None
+        self.wom.revoke_api_key.side_effect = [None, None]
         with self.assertLogs(level="WARNING"):
             await self.run_departure()
-        fields = self.report("API Key Revocation Failed", "No", Constants.RED)
-        self.assertEqual(fields["API keys revoked"], "0/2")
+        report = self.revocation_report()
+        self.assertIn("**API Key Revocation Failed**", report)
+        self.assertIn("Unconfirmed revocations: 2", report)
 
     async def test_only_ambiguous_keys_without_role(self):
         self.keys[:] = [self.keys[0], self.keys[0]]
@@ -155,9 +185,11 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
             self.wom.revoke_api_key.await_args_list,
             [call(self.user_id, "wxyz"), call(self.user_id, "5678")],
         )
-        fields = self.report("API Key Revocation Failed", "Unknown", Constants.RED)
-        self.assertEqual(fields["API keys revoked"], "1/4")
-        self.assertIn("/view-api-keys", fields["Manual review required"])
+        report = self.revocation_report()
+        self.assertIn("Project: `Other` (`…5678`)", report)
+        self.assertNotIn("…abcd", report)
+        self.assertNotIn("…wxyz", report)
+        self.assertIn("Unconfirmed revocations: 3", report)
 
     async def test_lookup_failure_still_notifies_open_ticket(self):
         ticket = Mock(send=AsyncMock(), delete=AsyncMock())
