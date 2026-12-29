@@ -178,6 +178,20 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         reply.delete.assert_awaited_once_with()
         self.interaction.message.delete.assert_not_called()
 
+    async def test_moderator_revocation_expires_without_a_countdown(self):
+        self.keys.append(self.active)
+        self.interaction.followup.send = AsyncMock()
+        with patch("hom.utils.mod_check", return_value=True), patch(
+            "hom.cogs.api_keys.RevokeConfirmation.wait", return_value=True
+        ):
+            await ApiKeys.revoke_api_key.callback(ApiKeys(), self.interaction, str(self.member.id))
+        prompt = self.interaction.followup.send
+        self.assertEqual(prompt.await_args.kwargs["view"].timeout, 300)
+        self.assertIn("cannot be undone", prompt.await_args.args[0])
+        self.assertNotRegex(prompt.await_args.args[0], r"seconds|minutes")
+        prompt.return_value.delete.assert_awaited_once_with()
+        self.wom.revoke_api_key.assert_not_awaited()
+
     async def test_revocation_timeout_clears_the_menu_without_revoking(self):
         self.keys.extend([self.active, self.active._replace(suffix="5678")])
         menu = await self.open_menu()
@@ -188,7 +202,10 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         prompt = self.interaction.response.edit_message.await_args.kwargs["view"]
         self.assertTrue(menu.is_finished())
         self.assertTrue(selection.is_finished())
-        self.assertEqual(prompt.timeout, 60)
+        self.assertEqual(prompt.timeout, 300)
+        text = self.interaction.response.edit_message.await_args.kwargs["content"]
+        self.assertIn("permanently revokes", text)
+        self.assertNotRegex(text, r"seconds|minutes")
         await prompt.on_timeout()
         self.interaction.edit_original_response.return_value.delete.assert_awaited_once_with()
         self.wom.revoke_api_key.assert_not_awaited()
@@ -205,7 +222,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         await modal.on_submit(self.interaction)
         self.interaction.response.defer.assert_awaited_with(ephemeral=True, thinking=True)
         self.interaction.edit_original_response.return_value.delete.assert_awaited_once_with(
-            delay=15
+            delay=300
         )
         self.dm.delete.assert_not_awaited()
 
@@ -249,7 +266,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         await self.confirm()
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
-        self.interaction.edit_original_response.return_value.delete.assert_awaited_with(delay=60)
+        self.interaction.edit_original_response.return_value.delete.assert_awaited_with(delay=300)
         self.assertIn(
             "Direct Messages", self.interaction.edit_original_response.await_args.kwargs["content"]
         )
@@ -405,7 +422,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         await prompt.cancel.callback(self.interaction)
         self.assertTrue(prompt.is_finished())
         self.assertEqual(
-            self.interaction.response.edit_message.await_args.kwargs["delete_after"], 15
+            self.interaction.response.edit_message.await_args.kwargs["delete_after"], 300
         )
         self.wom.revoke_api_key.assert_not_awaited()
         self.member.send.assert_not_awaited()

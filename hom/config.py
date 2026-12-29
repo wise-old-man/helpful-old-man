@@ -76,7 +76,7 @@ class Config:
 class Constants:
     __slots__ = ()
 
-    SUPPORT_REPLY_SECONDS: t.Final[int] = 15
+    SUPPORT_REPLY_SECONDS: t.Final[int] = 5 * 60
 
     HEADERS: t.Final[t.Dict[str, str]] = {
         "User-Agent": "Helpful Old Man Discord Bot",

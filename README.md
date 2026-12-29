@@ -50,7 +50,7 @@ the question starts with ❓ and asks whether the moderator meant to take that
 action. Missing or unrecognized topics also show this warning.
 
 Only the moderator who opened the prompt can confirm or cancel it, and it
-expires after 60 seconds. Moderator permissions are checked again on
+expires after five minutes. Moderator permissions are checked again on
 confirmation. New codes are sent by DM to the ticket owner, and successful
 resets are announced in the ticket.
 
@@ -137,8 +137,8 @@ Full keys are delivered only by DM and cannot be retrieved from the list.
   and description (up to 1,000 characters). HOM keeps a draft in memory for 15 minutes
   after submission and clears it on successful delivery. The description goes
   to the moderator log. WOM stores the project name.
-- **Revoke API Key** is enabled when you have an active key you can revoke. Confirm
-  within 60 seconds. This works the same way for master keys. If multiple
+- **Revoke API Key** is enabled when you have an active key you can revoke.
+  This works the same way for master keys. If multiple
   active keys share a suffix, open a support ticket for help.
 - **Open Support Ticket** is available for additional keys, delivery issues and other questions.
 
@@ -178,7 +178,7 @@ Moderators can run `/revoke-api-key discord_id:<user ID>` even if the developer 
 the server. Add `suffix:abcd` to target one key by its last four characters
 (case-sensitive). If no active key matches or multiple keys match, nothing
 is revoked. Omitting the suffix targets **all active keys** for that user.
-Check the private prompt and confirm within 60 seconds. HOM revokes each listed active
+Review the private prompt before confirming. HOM revokes each listed active
 key, posts the confirmed count in the channel and lists the revoked projects
 in the moderator log.
 Keys created after the lookup and the API Consumer role are left alone.

@@ -42,6 +42,10 @@ class GroupConfirmation(unittest.IsolatedAsyncioTestCase):
                             else discord.ButtonStyle.danger
                         )
                         self.assertEqual(prompt["view"].confirm.style, style)
+                        self.assertEqual(prompt["view"].timeout, 300)
+                        self.assertIsNone(prompt["embed"].footer.text)
+                        await prompt["view"].on_timeout()
+                        interaction.followup.send.return_value.delete.assert_awaited_once_with()
                         self.assertEqual(
                             prompt["embed"].title.startswith("❓"), topic != expected_topic
                         )

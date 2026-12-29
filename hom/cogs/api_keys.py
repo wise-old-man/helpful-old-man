@@ -1,5 +1,6 @@
 import datetime
 import typing as t
+from contextlib import suppress
 
 import discord
 from discord import app_commands
@@ -8,6 +9,7 @@ from discord.ext import commands
 from hom import utils
 from hom.bot import Bot
 from hom.config import Config
+from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
 
@@ -167,13 +169,17 @@ async def issue_api_key(
 
 class RevokeConfirmation(discord.ui.View):
     def __init__(self, moderator_id: int) -> None:
-        super().__init__(timeout=60)
+        super().__init__(timeout=Constants.SUPPORT_REPLY_SECONDS)
         self.moderator_id = moderator_id
         self.confirmed = False
 
     async def interaction_check(self, interaction: discord.Interaction[t.Any]) -> bool:
         if self.is_finished() or interaction.user.id != self.moderator_id:
-            await interaction.response.send_message("This prompt is unavailable.", ephemeral=True)
+            await interaction.response.send_message(
+                "This prompt is unavailable.",
+                ephemeral=True,
+                delete_after=Constants.SUPPORT_REPLY_SECONDS,
+            )
             return False
         return await utils.mod_check(interaction)
 
@@ -336,9 +342,9 @@ class ApiKeys(commands.Cog):
             preview = await interaction.followup.send(
                 embed=discord.Embed(description=page), ephemeral=True, wait=True
             )
-            await preview.delete(delay=60)
+            await preview.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
         prompt = await interaction.followup.send(
-            f"{question} This cannot be undone. Confirm within 60 seconds.",
+            f"{question} This cannot be undone.",
             embed=discord.Embed(description=pages[-1]),
             view=view,
             ephemeral=True,
@@ -346,9 +352,15 @@ class ApiKeys(commands.Cog):
         )
         expired = await view.wait()
         if expired or not view.confirmed:
-            status = "Confirmation expired" if expired else "Cancelled"
             await interaction.delete_original_response()
-            await prompt.edit(content=f"{status}. No keys were revoked.", embed=None, view=None)
+            if expired:
+                with suppress(discord.NotFound):
+                    await prompt.delete()
+            else:
+                await prompt.edit(
+                    content="Cancelled. No keys were revoked.", embed=None, view=None
+                )
+                await prompt.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
             return
 
         await prompt.delete()

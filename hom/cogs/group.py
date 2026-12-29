@@ -296,7 +296,7 @@ class GroupActionConfirmation(discord.ui.View):
         action_label: str,
         callback: t.Callable[[discord.Interaction[Bot]], t.Awaitable[None]],
     ) -> None:
-        super().__init__(timeout=60)
+        super().__init__(timeout=Constants.SUPPORT_REPLY_SECONDS)
         self.moderator_id = moderator_id
         self.action_label = action_label
         self.callback = callback
@@ -327,7 +327,6 @@ class GroupActionConfirmation(discord.ui.View):
         )
         embed.add_field(name="Group ID", value=group_id)
         embed.add_field(name="Group Name", value=group_name)
-        embed.set_footer(text="This confirmation expires in 60 seconds.")
         self.message = await interaction.followup.send(
             embed=embed, view=self, ephemeral=True, wait=True
         )
@@ -335,7 +334,9 @@ class GroupActionConfirmation(discord.ui.View):
     async def interaction_check(self, interaction: discord.Interaction[t.Any]) -> bool:
         if self.is_finished():
             await interaction.response.send_message(
-                "This confirmation has expired or has already been used.", ephemeral=True
+                "This confirmation has expired or has already been used.",
+                ephemeral=True,
+                delete_after=Constants.SUPPORT_REPLY_SECONDS,
             )
             return False
 
@@ -347,6 +348,7 @@ class GroupActionConfirmation(discord.ui.View):
             await interaction.response.send_message(
                 "Only the moderator who requested this action can confirm or cancel it.",
                 ephemeral=True,
+                delete_after=Constants.SUPPORT_REPLY_SECONDS,
             )
             return False
 
@@ -355,11 +357,7 @@ class GroupActionConfirmation(discord.ui.View):
     async def on_timeout(self) -> None:
         if self.message is not None:
             try:
-                await self.message.edit(
-                    content="Confirmation expired. No action was taken.",
-                    embed=None,
-                    view=None,
-                )
+                await self.message.delete()
             except discord.HTTPException:
                 pass
 
@@ -371,7 +369,10 @@ class GroupActionConfirmation(discord.ui.View):
     ) -> None:
         self.stop()
         await interaction.response.edit_message(
-            content=f"{self.action_label} confirmed.", embed=None, view=None
+            content=f"{self.action_label} confirmed.",
+            embed=None,
+            view=None,
+            delete_after=Constants.SUPPORT_REPLY_SECONDS,
         )
         await self.callback(interaction)
 
@@ -383,7 +384,10 @@ class GroupActionConfirmation(discord.ui.View):
     ) -> None:
         self.stop()
         await interaction.response.edit_message(
-            content="Action cancelled. No action was taken.", embed=None, view=None
+            content="Action cancelled. No action was taken.",
+            embed=None,
+            view=None,
+            delete_after=Constants.SUPPORT_REPLY_SECONDS,
         )
 
 

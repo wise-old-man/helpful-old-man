@@ -68,8 +68,8 @@ async def start_api_key_request(interaction: Interaction) -> None:
 
 
 class KeyHelp(discord.ui.View):
-    def __init__(self, owner: int, *, timeout: int = 300) -> None:
-        super().__init__(timeout=timeout)
+    def __init__(self, owner: int) -> None:
+        super().__init__(timeout=Constants.SUPPORT_REPLY_SECONDS)
         self.owner = owner
         self.reply: t.Optional[discord.Message] = None
 
@@ -188,7 +188,7 @@ class KeySelection(KeyHelp):
 
 class KeyConfirmation(KeyHelp):
     def __init__(self, owner: int, key: ApiKeyDetails) -> None:
-        super().__init__(owner, timeout=60)
+        super().__init__(owner)
         self.remove_item(self.help_ticket)
         self.key = key
 
@@ -199,7 +199,7 @@ class KeyConfirmation(KeyHelp):
         prompt = cls(interaction.user.id, key)
         prompt.reply = reply
         await interaction.response.edit_message(
-            content=f"{format_project(key)}\nThis permanently revokes the selected key. Confirm within 60 seconds.",
+            content=f"{format_project(key)}\nThis permanently revokes the selected key.",
             embed=None,
             view=prompt,
             allowed_mentions=discord.AllowedMentions.none(),
@@ -294,7 +294,7 @@ async def open_dm(interaction: Interaction, member: discord.Member) -> t.Optiona
                 attachments=[file],
                 view=None,
             )
-        await reply.delete(delay=60)
+        await reply.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
         return None
 
 

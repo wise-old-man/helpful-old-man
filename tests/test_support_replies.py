@@ -20,7 +20,7 @@ class SupportReplies(unittest.IsolatedAsyncioTestCase):
                 await button.callback(interaction)
                 reply = interaction.response.send_message.await_args.kwargs
                 self.assertTrue(reply["ephemeral"])
-                self.assertEqual(reply["delete_after"], 15)
+                self.assertEqual(reply["delete_after"], 300)
                 interaction.message.delete.assert_not_called()
 
     async def test_ticket_link_expires_without_deleting_the_ticket(self):
@@ -29,5 +29,5 @@ class SupportReplies(unittest.IsolatedAsyncioTestCase):
             ticket = await utils.create_ticket_for_user(interaction, "Help", "Other")
         self.assertIs(ticket, lookup.return_value)
         self.assertTrue(interaction.followup.send.await_args.kwargs["ephemeral"])
-        interaction.followup.send.return_value.delete.assert_awaited_once_with(delay=15)
+        interaction.followup.send.return_value.delete.assert_awaited_once_with(delay=300)
         ticket.delete.assert_not_called()
