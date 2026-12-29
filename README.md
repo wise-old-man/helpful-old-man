@@ -168,24 +168,3 @@ Any revocation attempt gets a separate report using the same format as
 `/revoke-api-key`, with the bot listed as moderator. This report follows the
 departure notice for API Consumers and appears alone for everyone else.
 Open tickets still receive a departure notice and stay open.
-
-## Revoke keys for server leavers
-
-Moderators can run `/revoke-server-leavers discord_ids:<file.csv>` to preview
-revocations. Attach a UTF-8 CSV up to 1 MiB with one ID column named `discordId`,
-`discord_id` or `requested_by`. Only the ID column is needed. Keep IDs as text
-to avoid spreadsheet rounding. HOM checks each distinct ID once, skips blank
-and null IDs, and stops on invalid IDs before revoking any keys.
-
-The private preview shows Discord IDs, recorded usernames and eligible key counts.
-Only users Discord confirms are absent from this server qualify. HOM looks up
-their keys using the existing WOM developer endpoint. It skips inactive keys,
-master keys and keys with ambiguous active suffixes. Large previews appear in
-a text attachment. A failed lookup or a scan exceeding five minutes stops the
-run before any revocations.
-
-To apply changes, reattach the CSV and set `apply:True`. Review the new
-preview and confirm within 60 seconds. HOM rechecks each user's membership before
-revoking the listed keys. It skips anyone who rejoined or whose membership cannot
-be verified. Results are private and copied to the moderator log. If a run stops
-early, run another preview to check which keys remain active.
