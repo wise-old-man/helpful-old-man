@@ -197,7 +197,7 @@ class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
         label="Project name", max_length=100
     )
     description: discord.ui.TextInput["ApiKeyModal"] = discord.ui.TextInput(
-        label="Project description", style=discord.TextStyle.paragraph, max_length=1250
+        label="Project description", style=discord.TextStyle.paragraph, max_length=1000
     )
 
     def __init__(self, owner: int) -> None:

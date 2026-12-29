@@ -78,7 +78,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(menu.revoke.disabled)
         await menu.create.callback(self.interaction)
         modal = self.interaction.response.send_modal.await_args.args[0]
-        self.assertEqual((modal.project.max_length, modal.description.max_length), (100, 1250))
+        self.assertEqual((modal.project.max_length, modal.description.max_length), (100, 1000))
         await self.submit()
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", "Tracker")
         self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
@@ -90,7 +90,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
 
     async def test_maximum_project_details_fit_moderator_log(self):
         project = "P" * 100
-        description = "*" * 1250
+        description = "*" * 1000
         await self.submit(project, description)
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", project)
         message = self.log.await_args.args[1]
