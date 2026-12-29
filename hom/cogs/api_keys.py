@@ -44,9 +44,9 @@ def format_created(created_at: t.Optional[datetime.datetime]) -> str:
     return discord.utils.format_dt(created_at, style="D") if created_at else "Unknown"
 
 
-def format_project(key: ApiKeyDetails) -> str:
+def format_project(key: ApiKeyDetails, *, name_limit: int = 500) -> str:
     name = " ".join(key.application.splitlines()).replace("`", "ˋ")
-    return f"Project: `{name[:500]}` (`…{key.suffix}`) {format_created(key.created_at)}"
+    return f"Project: `{name[:name_limit]}` (`…{key.suffix}`) {format_created(key.created_at)}"
 
 
 async def send_revocation_log(
@@ -95,7 +95,7 @@ async def issue_api_key(
     """Deliver the secret only to the preflight DM and return masked details."""
     bot = t.cast(Bot, interaction.client)
     created = await bot.wom.create_api_key(requester.id, requester.name, project)
-    if created is None or len(created.key) <= 4:
+    if created is None:
         try:
             await dm.edit(content="Could not confirm API key creation. Contact a moderator.")
         except discord.HTTPException:
@@ -111,7 +111,7 @@ async def issue_api_key(
     key = created.key
     warnings: t.List[str] = []
     details = ApiKeyDetails(project, key[-4:], True, created.created_at)
-    code_project = project.replace("`", "ˋ")[:500]
+    code_project = project.replace("`", "ˋ")
     title = "API Key Created (self)" if self_service else "API Key Created"
     secret = f"||`{key}`||" if self_service else f"`{key}`"
     message = (

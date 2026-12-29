@@ -14,7 +14,6 @@ from hom.cogs.api_keys import format_developer
 from hom.cogs.api_keys import format_project
 from hom.cogs.api_keys import issue_api_key
 from hom.cogs.api_keys import send_revocation_log
-from hom.config import Config
 from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
@@ -33,8 +32,6 @@ def manageable(key: ApiKeyDetails, keys: t.List[ApiKeyDetails]) -> bool:
     return (
         key.active
         and not key.master
-        and key.suffix.isascii()
-        and key.suffix.isalnum()
         and [k for k in keys if k.active and k.suffix == key.suffix] == [key]
     )
 
@@ -75,11 +72,7 @@ class KeyHelp(discord.ui.View):
         self.owner = owner
 
     async def interaction_check(self, interaction: discord.Interaction[t.Any]) -> bool:
-        if (
-            self.is_finished()
-            or self.owner != interaction.user.id
-            or interaction.channel_id != Config.HOM_SUPPORT_CHANNEL
-        ):
+        if self.is_finished() or self.owner != interaction.user.id:
             await interaction.response.send_message("This menu is unavailable.", ephemeral=True)
             return False
         return True
@@ -136,7 +129,7 @@ class KeyMenu(KeyHelp):
         if self.active:
             lines = ["**Active**"]
             for key in self.active:
-                line = self.project_line(key)
+                line = format_project(key, name_limit=100)
                 if key.suffix not in self.options:
                     line += " · Ask a mod"
                 lines.append(line)
@@ -145,21 +138,12 @@ class KeyMenu(KeyHelp):
             sections.append("You have no active keys. Choose **Create** to register a project.")
         return discord.Embed(title="Your API keys", description="\n\n".join(sections))
 
-    @staticmethod
-    def project_line(key: ApiKeyDetails) -> str:
-        # Leave room for 25 active keys in one Discord embed.
-        if len(key.application) > 64:
-            key = key._replace(application=key.application[:63] + "…")
-        return format_project(key)
-
     @discord.ui.button(label="Create", style=discord.ButtonStyle.success, row=0)
     async def create(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
         await interaction.response.send_modal(ApiKeyModal(self.owner))
 
     @discord.ui.button(label="Revoke", style=discord.ButtonStyle.danger, row=0)
     async def revoke(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        if not self.options:
-            return
         if len(self.active) == 1:
             await KeyConfirmation.show(interaction, self.active[0])
         else:
@@ -210,7 +194,7 @@ class KeyConfirmation(KeyHelp):
 
 class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
     project: discord.ui.TextInput["ApiKeyModal"] = discord.ui.TextInput(
-        label="Project name", max_length=50
+        label="Project name", max_length=100
     )
     description: discord.ui.TextInput["ApiKeyModal"] = discord.ui.TextInput(
         label="Project description", style=discord.TextStyle.paragraph, max_length=1250
@@ -224,10 +208,7 @@ class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
             self.project.default, self.description.default = draft[:2]
 
     async def on_submit(self, interaction: discord.Interaction[t.Any]) -> None:
-        if (
-            interaction.user.id != self.owner
-            or interaction.channel_id != Config.HOM_SUPPORT_CHANNEL
-        ):
+        if interaction.user.id != self.owner:
             await interaction.response.send_message("This form is unavailable.", ephemeral=True)
             return
         # The form was opened from a private component. Replace that menu on submit.
@@ -252,7 +233,7 @@ async def apply_request(
     selected: t.Optional[ApiKeyDetails] = None,
 ) -> None:
     member = interaction.user
-    if not isinstance(member, discord.Member) or member.bot or member.id in _busy:
+    if not isinstance(member, discord.Member) or member.id in _busy:
         await interaction.edit_original_response(
             content="Request unavailable. Reopen Developer API Key.", view=None
         )

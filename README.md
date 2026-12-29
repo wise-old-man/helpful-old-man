@@ -133,7 +133,7 @@ choose **Revoke**, then select the project and suffix.
 Full keys are delivered only by DM and cannot be retrieved from the list.
 
 - **Create** is available whenever you have no active keys, including
-  after a moderator revokes your last key. Enter a project name (up to 50 characters)
+  after a moderator revokes your last key. Enter a project name (up to 100 characters)
   and description (up to 1,250 characters). HOM keeps a draft in memory for 15 minutes
   after submission and clears it on successful delivery. The description goes
   to the moderator log. WOM stores the project name.

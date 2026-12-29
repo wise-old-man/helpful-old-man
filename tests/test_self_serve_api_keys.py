@@ -78,7 +78,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(menu.revoke.disabled)
         await menu.create.callback(self.interaction)
         modal = self.interaction.response.send_modal.await_args.args[0]
-        self.assertEqual((modal.project.max_length, modal.description.max_length), (50, 1250))
+        self.assertEqual((modal.project.max_length, modal.description.max_length), (100, 1250))
         await self.submit()
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", "Tracker")
         self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
@@ -89,7 +89,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assert_private()
 
     async def test_maximum_project_details_fit_moderator_log(self):
-        project = "P" * 50
+        project = "P" * 100
         description = "*" * 1250
         await self.submit(project, description)
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", project)
@@ -158,13 +158,12 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.interaction.followup.send = AsyncMock()
         menu = await self.open_menu()
         self.assertEqual(len(menu.options), 25)
+        summary = self.interaction.edit_original_response.await_args.kwargs["embed"].description
+        self.assertEqual(summary.count("a" * 100), 25)
         extra = self.interaction.followup.send.await_args.kwargs
         self.assertTrue(extra["ephemeral"])
         self.assertIn("…0025", extra["embed"].description)
-        self.assertLessEqual(
-            len(self.interaction.edit_original_response.await_args.kwargs["embed"].description),
-            4096,
-        )
+        self.assertLessEqual(len(summary), 4096)
 
     async def test_expired_ticket_click_can_be_retried_without_duplicate_tickets(self):
         with patch("hom.utils.create_ticket_for_user") as ticket:
