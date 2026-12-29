@@ -311,7 +311,12 @@ class GroupActionConfirmation(discord.ui.View):
         group_name: str,
         description: str,
         question: str,
+        *,
+        matches_ticket: bool,
     ) -> None:
+        self.confirm.style = (
+            discord.ButtonStyle.success if matches_ticket else discord.ButtonStyle.danger
+        )
         embed = discord.Embed(
             title=question,
             description=(
@@ -431,10 +436,11 @@ class ApproveDenyGroupRequest(discord.ui.View):
             await interaction.followup.send("Could not find group...", ephemeral=True)
             return
 
+        matches_ticket = channel.topic == f"Groups {Constants.ARROW} Verify my group"
         question = "Confirm group verification?"
         if channel.topic == f"Groups {Constants.ARROW} Reset my verification code":
             question = "❓ This ticket is for a code reset. Did you mean to verify the group?"
-        elif channel.topic != f"Groups {Constants.ARROW} Verify my group":
+        elif not matches_ticket:
             question = "❓ This isn’t a verification ticket. Verify the group anyway?"
 
         async def verify(confirmation_interaction: discord.Interaction[Bot]) -> None:
@@ -448,6 +454,7 @@ class ApproveDenyGroupRequest(discord.ui.View):
             str(data["name"]),
             "This will verify the group and grant the ticket owner the group leader role.",
             question,
+            matches_ticket=matches_ticket,
         )
 
     async def _verify_group(
@@ -533,10 +540,11 @@ class ApproveDenyGroupRequest(discord.ui.View):
             return
 
         group_name = str(data["name"])
+        matches_ticket = channel.topic == f"Groups {Constants.ARROW} Reset my verification code"
         question = "Confirm group code reset?"
         if channel.topic == f"Groups {Constants.ARROW} Verify my group":
             question = "❓ This ticket is for verification. Did you mean to reset the group code?"
-        elif channel.topic != f"Groups {Constants.ARROW} Reset my verification code":
+        elif not matches_ticket:
             question = "❓ This isn’t a code-reset ticket. Reset the group code anyway?"
 
         async def reset(confirmation_interaction: discord.Interaction[Bot]) -> None:
@@ -553,6 +561,7 @@ class ApproveDenyGroupRequest(discord.ui.View):
             "Resetting the verification code will invalidate the current code "
             f"and send a new one to {ticket_user.mention}.",
             question,
+            matches_ticket=matches_ticket,
         )
 
     async def _reset_group_code(
