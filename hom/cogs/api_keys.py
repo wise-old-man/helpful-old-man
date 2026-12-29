@@ -49,7 +49,7 @@ def format_created(created_at: t.Optional[datetime.datetime]) -> str:
 
 
 def masked_key(suffix: str) -> str:
-    return "*" * 8 + suffix[-4:]
+    return "•" * 8 + suffix[-4:]
 
 
 def format_project_key(

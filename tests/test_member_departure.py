@@ -93,8 +93,8 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         )
         report = self.revocation_report()
         self.assertIn("**API Keys Revoked**", report)
-        self.assertIn("Project: `Project` (`********abcd`)", report)
-        self.assertIn("Project: `Master` (`********wxyz`)", report)
+        self.assertIn("Project: `Project` (`••••••••abcd`)", report)
+        self.assertIn("Project: `Master` (`••••••••wxyz`)", report)
         self.assertNotIn("Old", report)
 
     async def test_consumer_success(self):
@@ -213,9 +213,9 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
             [call(self.user_id, "wxyz"), call(self.user_id, "5678")],
         )
         report = self.revocation_report()
-        self.assertIn("Project: `Other` (`********5678`)", report)
-        self.assertNotIn("********abcd", report)
-        self.assertNotIn("********wxyz", report)
+        self.assertIn("Project: `Other` (`••••••••5678`)", report)
+        self.assertNotIn("••••••••abcd", report)
+        self.assertNotIn("••••••••wxyz", report)
         self.assertIn("Unconfirmed revocations: 3", report)
 
     async def test_lookup_failure_still_notifies_open_ticket(self):
