@@ -83,6 +83,85 @@ async def send_revocation_log(
     return True
 
 
+async def issue_api_key(
+    interaction: discord.Interaction[commands.Bot],
+    requester: discord.Member,
+    project: str,
+    dm: discord.Message,
+    *,
+    self_service: bool = False,
+    description: t.Optional[str] = None,
+) -> t.Tuple[t.Optional[ApiKeyDetails], t.List[str]]:
+    """Deliver the secret only to the preflight DM and return masked details."""
+    bot = t.cast(Bot, interaction.client)
+    created = await bot.wom.create_api_key(requester.id, requester.name, project)
+    if created is None or len(created.key) <= 4:
+        try:
+            await dm.edit(content="Could not confirm API key creation. Contact a moderator.")
+        except discord.HTTPException:
+            pass
+        if self_service:
+            return None, [
+                "Could not confirm key creation. Check Developer API Key before retrying."
+            ]
+        return None, [
+            "Could not confirm key creation. Check the developer’s keys before retrying."
+        ]
+
+    key = created.key
+    warnings: t.List[str] = []
+    details = ApiKeyDetails(project, key[-4:], True, created.created_at)
+    code_project = project.replace("`", "ˋ")[:500]
+    title = "API Key Created (self)" if self_service else "API Key Created"
+    secret = f"||`{key}`||" if self_service else f"`{key}`"
+    message = (
+        f"**{title}**\n{format_project(details)}\n"
+        f"Requested by: {requester.mention}, `{requester.id}`, `{requester.name}`"
+    )
+    if description:
+        message += "\nDescription: " + discord.utils.escape_markdown(
+            " ".join(description.splitlines())
+        )
+    try:
+        await dm.edit(
+            content=(
+                f"Wise Old Man API key for `{code_project}`:\n{secret}\n\n"
+                "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException:
+        warnings.append("Key created but DM delivery failed. Revoke the key before retrying.")
+        message += "\nDM delivery failed."
+        delivered = False
+    else:
+        delivered = True
+        role = requester.guild.get_role(Config.HOM_API_CONSUMER_ROLE)
+        if role is None:
+            warnings.append("The API Consumer role is not configured correctly.")
+        elif role not in requester.roles:
+            try:
+                await requester.add_roles(role, reason="Received a Wise Old Man API key")
+            except discord.HTTPException:
+                warnings.append(
+                    "Could not assign the API Consumer role. A moderator can add it manually."
+                )
+
+    try:
+        logged = await utils.send_log_message(
+            interaction,
+            message,
+            mod=interaction.client.user if self_service else interaction.user,
+            use_mod_username=True,
+        )
+    except discord.HTTPException:
+        logged = None
+    if logged is None:
+        warnings.append("Could not write to the moderator log.")
+
+    return details if delivered else None, warnings
+
+
 class RevokeConfirmation(discord.ui.View):
     def __init__(self, moderator_id: int) -> None:
         super().__init__(timeout=60)
@@ -349,69 +428,18 @@ class ApiKeys(commands.Cog):
             )
             return
 
-        bot = t.cast(Bot, interaction.client)
-        created = await bot.wom.create_api_key(requester.id, requester.name, project)
-        if created is None or len(created.key) <= 4:
-            try:
-                await dm.edit(content="Could not confirm API key creation. Contact a moderator.")
-            except discord.HTTPException:
-                pass
-            await private_error(
-                "Could not confirm key creation. Check the developer’s keys before retrying.",
-            )
-            return
-
-        key = created.key
-        timestamp = format_created(created.created_at)
-        name = discord.utils.escape_markdown(project)
-        warnings: t.List[str] = []
-        details = ApiKeyDetails(project, key[-4:], True, created.created_at)
-        code_project = project.replace("`", "ˋ")
-        message = (
-            f"**API Key Created**\n{format_project(details)}\n"
-            f"Requested by: {requester.mention}, `{requester.id}`, `{requester.name}`"
-        )
-        try:
-            await dm.edit(
-                content=(
-                    f"Wise Old Man API key for `{code_project}`:\n`{key}`\n\n"
-                    "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
-                ),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except discord.HTTPException:
-            warnings.append("Key created but DM delivery failed. Revoke the key before retrying.")
-            message += "\nDM delivery failed."
-            delivered = False
-        else:
-            delivered = True
-            role = requester.guild.get_role(Config.HOM_API_CONSUMER_ROLE)
-            if role is None:
-                warnings.append("The API Consumer role is not configured correctly.")
-            elif role not in requester.roles:
-                try:
-                    await requester.add_roles(role, reason="Received a Wise Old Man API key")
-                except discord.HTTPException:
-                    warnings.append("Could not assign the API Consumer role. Assign it manually.")
-
-        try:
-            logged = await utils.send_log_message(
-                interaction, message, mod=interaction.user, use_mod_username=True
-            )
-        except discord.HTTPException:
-            logged = None
-        if logged is None:
-            warnings.append("Could not write to the moderator log.")
-
-        if not delivered:
+        details, warnings = await issue_api_key(interaction, requester, project, dm)
+        if details is None:
             await private_error(" ".join(warnings))
             return
 
+        timestamp = format_created(details.created_at)
+        name = discord.utils.escape_markdown(project)
         await interaction.edit_original_response(
             embed=discord.Embed(
                 color=0x64D85B,
                 description=(
-                    f'✅ API key created for "{name}" (`…{key[-4:]}`, {timestamp}). '
+                    f'✅ API key created for "{name}" (`…{details.suffix}`, {timestamp}). '
                     f"A DM has been sent to {requester.mention}."
                 ),
             ),
