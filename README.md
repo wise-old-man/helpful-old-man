@@ -129,16 +129,17 @@ Helpful Old Man is licensed under the [MIT License]
 Choose **Developer API Key** in the configured support channel. The private
 menu lists only active keys, newest first. Each entry shows the project,
 creation date and last four characters. If you have multiple active keys,
-choose **Revoke**, then select the project and suffix.
+choose **Revoke API Key**, then select the project and suffix.
 Full keys are delivered only by DM and cannot be retrieved from the list.
 
-- **Create** is available whenever you have no active keys, including
+- **Create API Key** is available whenever you have no active keys, including
   after a moderator revokes your last key. Enter a project name (up to 100 characters)
   and description (up to 1,000 characters). HOM keeps a draft in memory for 15 minutes
   after submission and clears it on successful delivery. The description goes
   to the moderator log. WOM stores the project name.
-- **Revoke** is enabled when you have an active key you can revoke. Confirm
-  within 60 seconds. Master keys and duplicate active suffixes require moderator help.
+- **Revoke API Key** is enabled when you have an active key you can revoke. Confirm
+  within 60 seconds. This works the same way for master keys. If multiple
+  active keys share a suffix, open a support ticket for help.
 - **Open Support Ticket** is available for additional keys, delivery issues and other questions.
 
 HOM checks DM availability and refreshes the member's keys before making

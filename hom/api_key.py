@@ -29,11 +29,7 @@ def clear_draft(user_id: int) -> None:
 
 
 def manageable(key: ApiKeyDetails, keys: t.List[ApiKeyDetails]) -> bool:
-    return (
-        key.active
-        and not key.master
-        and [k for k in keys if k.active and k.suffix == key.suffix] == [key]
-    )
+    return key.active and [k for k in keys if k.active and k.suffix == key.suffix] == [key]
 
 
 async def start_api_key_request(interaction: Interaction) -> None:
@@ -135,14 +131,16 @@ class KeyMenu(KeyHelp):
                 lines.append(line)
             sections.append("\n".join(lines))
         else:
-            sections.append("You have no active keys. Choose **Create** to register a project.")
+            sections.append(
+                "You have no active keys. Choose **Create API Key** to register a project."
+            )
         return discord.Embed(title="Your API keys", description="\n\n".join(sections))
 
-    @discord.ui.button(label="Create", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="Create API Key", style=discord.ButtonStyle.success, row=0)
     async def create(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
         await interaction.response.send_modal(ApiKeyModal(self.owner))
 
-    @discord.ui.button(label="Revoke", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="Revoke API Key", style=discord.ButtonStyle.danger, row=0)
     async def revoke(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
         if len(self.active) == 1:
             await KeyConfirmation.show(interaction, self.active[0])
