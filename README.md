@@ -137,9 +137,9 @@ with the selected member's username and the shared admin password. Set
 HOM requires this value at startup. Give HOM Manage Roles and place its
 role above API Consumer. Run `!sync` after deployment.
 
-## View API keys
+## List API keys
 
-Moderators can run `/view-api-keys discord_id:<user ID>`. The reply is public
+Moderators can run `/list-api-keys discord_id:<user ID>`. The reply is public
 and lists active keys by project, suffix and creation date, along with all
 usernames recorded for that ID. Set `show_inactive:True` to include revoked
 keys in a separate section.

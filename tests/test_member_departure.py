@@ -124,7 +124,7 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
             await self.run_departure()
         notice = self.departure_report(color=Constants.RED)
         self.assertNotIn("no active", notice.description)
-        self.assertIn("/view-api-keys", notice.fields[-1].value)
+        self.assertIn("/list-api-keys", notice.fields[-1].value)
 
     async def test_all_revocations_failed_without_role(self):
         self.cached_member(False)

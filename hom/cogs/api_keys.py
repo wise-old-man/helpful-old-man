@@ -189,10 +189,10 @@ class ApiKeys(commands.Cog):
         show_inactive="Include revoked keys alongside active keys (default: False).",
     )
     @app_commands.command(
-        name="view-api-keys",
+        name="list-api-keys",
         description="[Mod 🔒]: Show a developer's projects and API key suffixes in this channel.",
     )
-    async def view_api_keys(
+    async def list_api_keys(
         self,
         interaction: discord.Interaction[commands.Bot],
         discord_id: str,

@@ -97,7 +97,7 @@ class Support(commands.GroupCog, name="support"):
             embed.colour = discord.Colour(Constants.RED)
             embed.add_field(
                 name="Manual review required",
-                value="Unable to retrieve API keys. Check `/view-api-keys`.",
+                value="Unable to retrieve API keys. Check `/list-api-keys`.",
                 inline=False,
             )
         else:
@@ -144,7 +144,7 @@ class Support(commands.GroupCog, name="support"):
             embed.colour = discord.Colour(Constants.RED)
             embed.add_field(
                 name="Manual review required",
-                value="Could not verify membership. No keys were revoked. Check `/view-api-keys`.",
+                value="Could not verify membership. No keys were revoked. Check `/list-api-keys`.",
                 inline=False,
             )
             return None
@@ -166,7 +166,7 @@ class Support(commands.GroupCog, name="support"):
                 discord_id,
             )
         if not unique:
-            embed.set_footer(text="Ambiguous API key suffixes. Check /view-api-keys.")
+            embed.set_footer(text="Ambiguous API key suffixes. Check /list-api-keys.")
             return None
         return projects
 
