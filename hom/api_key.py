@@ -111,7 +111,7 @@ class KeyHelp(discord.ui.View):
             return
         self.stop()
         await interaction.edit_original_response(
-            content="Opening your support ticket…", embed=None, view=None
+            content="Opening your support ticket", embed=None, view=None
         )
         await utils.create_ticket_for_user(
             interaction,

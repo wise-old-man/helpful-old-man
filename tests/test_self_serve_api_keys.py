@@ -84,7 +84,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"||`{self.secret}`||", self.dm.edit.await_args.kwargs["content"])
         self.member.add_roles.assert_awaited_once()
         self.assertIn("Clan stats", self.log.await_args.args[1])
-        label = "`Tracker` (`********************abcd`)"
+        label = "`Tracker` (`********abcd`)"
         self.assertIn(label, self.log.await_args.args[1])
         self.assertIn(label, self.dm.edit.await_args.kwargs["content"])
         self.assertIn(label, self.interaction.edit_original_response.await_args.kwargs["content"])
@@ -131,10 +131,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         text = self.interaction.edit_original_response.await_args.kwargs["embed"].description
         self.assertEqual(
             [line for line in text.splitlines() if line.startswith("Project:")],
-            [
-                f"Project: `Tracker` (`********************{suffix}`) Unknown"
-                for suffix in ("1234", "5678")
-            ],
+            [f"Project: `Tracker` (`********{suffix}`) Unknown" for suffix in ("1234", "5678")],
         )
         self.assertNotIn("Revoked", text)
         self.assertFalse(menu.create.disabled)
@@ -150,9 +147,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [option.value for option in selector.choose_key.options], ["1234", "5678", "9999"]
         )
-        self.assertEqual(
-            selector.choose_key.options[1].label, "A" * 73 + " (********************5678)"
-        )
+        self.assertEqual(selector.choose_key.options[1].label, "A" * 85 + " (********5678)")
         selector.choose_key._refresh_state(self.interaction, {"values": ["5678"]})
         await selector.choose_key.callback(self.interaction)
         self.wom.revoke_api_key.assert_not_awaited()
@@ -172,7 +167,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary.count("a" * 100), api_key.KEYS_PER_MENU)
         extra = self.interaction.followup.send.await_args.kwargs
         self.assertTrue(extra["ephemeral"])
-        self.assertIn("********************0025", extra["embed"].description)
+        self.assertIn("********0025", extra["embed"].description)
         self.assertLessEqual(len(summary), 4096)
 
         await extra["view"].on_timeout()
@@ -204,8 +199,8 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
                 ApiKeys(), self.interaction, str(self.member.id), "1234"
             )
         prompt = self.interaction.followup.send.await_args
-        label = "`Tracker` (`********************1234`)"
-        self.assertNotIn("********************1234", prompt.args[0])
+        label = "`Tracker` (`********1234`)"
+        self.assertNotIn("********1234", prompt.args[0])
         self.assertIn(label, prompt.kwargs["embed"].description)
         self.assertIn(label, self.interaction.edit_original_response.await_args.kwargs["content"])
 
@@ -215,7 +210,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
                 ApiKeys(), self.interaction, str(self.member.id), "abcd"
             )
         self.assertIn(
-            "No active key matches `********************abcd`",
+            "No active key matches `********abcd`",
             self.interaction.edit_original_response.await_args.kwargs["content"],
         )
         self.wom.revoke_api_key.assert_not_awaited()
@@ -364,9 +359,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.wom.revoke_api_key.assert_awaited_once_with(str(self.member.id), "1234")
         self.wom.create_api_key.assert_not_awaited()
         self.assertEqual(self.revocation_log.await_args.args[2], [self.revoked])
-        self.assertIn(
-            "`Tracker` (`********************1234`)", self.dm.edit.await_args.kwargs["content"]
-        )
+        self.assertIn("`Tracker` (`********1234`)", self.dm.edit.await_args.kwargs["content"])
 
     async def test_uncertain_revocation_does_not_issue_a_key(self):
         self.keys.append(self.active)
@@ -375,7 +368,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.wom.create_api_key.assert_not_awaited()
         self.assertEqual(self.revocation_log.await_args.args[3], 1)
         self.assertIn(
-            "Could not confirm revocation of the API key for `Tracker` (`********************1234`)",
+            "Could not confirm revocation of the API key for `Tracker` (`********1234`)",
             self.dm.edit.await_args.kwargs["content"],
         )
 
@@ -427,7 +420,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(self.log.await_args.kwargs["mod"], self.interaction.user)
         self.assertIn(
-            "`Tracker` (`********************abcd`)",
+            "`Tracker` (`********abcd`)",
             self.interaction.edit_original_response.await_args.kwargs["embed"].description,
         )
         self.assertIn(f"||`{self.secret}`||", self.dm.edit.await_args.kwargs["content"])

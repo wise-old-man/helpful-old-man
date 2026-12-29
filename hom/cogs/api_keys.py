@@ -12,7 +12,7 @@ from hom.config import Config
 from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
-API_KEY_REQUEST_DM = "Processing your Wise Old Man API key request…"
+API_KEY_REQUEST_DM = "Processing your Wise Old Man API key request"
 
 
 def valid_discord_id(value: str) -> bool:
@@ -49,7 +49,7 @@ def format_created(created_at: t.Optional[datetime.datetime]) -> str:
 
 
 def masked_key(suffix: str) -> str:
-    return "*" * 20 + suffix[-4:]
+    return "*" * 8 + suffix[-4:]
 
 
 def format_project_key(
@@ -347,7 +347,7 @@ class ApiKeys(commands.Cog):
             question = f"Revoke all active API keys for {target}? **{len(keys)}** active."
 
         # Keep the original command reply public and the confirmation buttons private.
-        await interaction.edit_original_response(content="Awaiting moderator confirmation…")
+        await interaction.edit_original_response(content="Awaiting moderator confirmation")
         pages = [""]
         for key in keys:
             line = format_project(key)
@@ -382,7 +382,7 @@ class ApiKeys(commands.Cog):
             return
 
         await prompt.delete()
-        await interaction.edit_original_response(content="Revoking API keys…")
+        await interaction.edit_original_response(content="Revoking API keys")
         projects: t.List[ApiKeyDetails] = []
         for key in keys:
             revoked = await wom.revoke_api_key(discord_id, key.suffix)
