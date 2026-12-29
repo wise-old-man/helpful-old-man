@@ -113,6 +113,40 @@ def format_project(key: ApiKeyDetails) -> str:
     return f"Project: `{name[:500]}` (`…{key.suffix}`) {format_created(key.created_at)}"
 
 
+async def send_revocation_log(
+    guild: discord.Guild,
+    target: str,
+    projects: t.List[ApiKeyDetails],
+    failed: int,
+    moderator: str,
+) -> bool:
+    """Use the same project details and attribution for manual and automatic revocations."""
+    channel = utils.get_channel(guild, Config.HOM_MOD_LOG_CHANNEL)
+    if channel is None:
+        return False
+
+    heading = "**API Keys Revoked**" if projects else "**API Key Revocation Failed**"
+    footer = f"\nDeveloper: {target}"
+    if failed:
+        footer += f"\nUnconfirmed revocations: {failed}"
+
+    # Keep each project line intact across Discord's embed description limit.
+    pages = [heading]
+    for key in projects:
+        line = format_project(key)
+        if len(pages[-1]) + len(line) + len(footer) + 1 > 4096:
+            pages.append(heading)
+        pages[-1] += f"\n{line}"
+    for page in pages:
+        embed = discord.Embed(description=page + footer)
+        embed.set_footer(text=f"Mod: {moderator}")
+        try:
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            return False
+    return True
+
+
 class RevokeConfirmation(discord.ui.View):
     def __init__(self, moderator_id: int) -> None:
         super().__init__(timeout=60)
@@ -318,28 +352,11 @@ class ApiKeys(commands.Cog):
                 "Some revocations could not be confirmed. Run /revoke-api-key again to check."
             )
 
-        heading = "**API Keys Revoked**" if projects else "**API Key Revocation Failed**"
-        footer = f"\nDeveloper: {target}"
-        if failed:
-            footer += f"\nUnconfirmed revocations: {failed}"
-
-        # Keep each project line intact across Discord's embed description limit.
-        pages = [heading]
-        for key in projects:
-            line = format_project(key)
-            if len(pages[-1]) + len(line) + len(footer) + 1 > 4096:
-                pages.append(heading)
-            pages[-1] += f"\n{line}"
-        for page in pages:
-            try:
-                logged = await utils.send_log_message(
-                    interaction, page + footer, mod=interaction.user, use_mod_username=True
-                )
-            except discord.HTTPException:
-                logged = None
-            if logged is None:
-                warnings.append("Could not write to the moderator log.")
-                break
+        assert interaction.guild
+        if not await send_revocation_log(
+            interaction.guild, target, projects, failed, interaction.user.name
+        ):
+            warnings.append("Could not write to the moderator log.")
         if projects:
             if suffix is not None:
                 date = format_created(projects[0].created_at)
