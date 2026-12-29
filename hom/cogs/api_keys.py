@@ -12,7 +12,7 @@ from hom.config import Config
 from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
-API_KEY_REQUEST_DM = "Checking your Wise Old Man API key request…"
+API_KEY_REQUEST_DM = "Processing your Wise Old Man API key request…"
 
 
 def valid_discord_id(value: str) -> bool:
