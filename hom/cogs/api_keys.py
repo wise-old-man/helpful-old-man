@@ -1,10 +1,5 @@
-import asyncio
-import csv
 import datetime
-import io
-import time
 import typing as t
-from collections import Counter
 
 import discord
 from discord import app_commands
@@ -14,7 +9,6 @@ from hom import utils
 from hom.bot import Bot
 from hom.config import Config
 from hom.wom import ApiKeyDetails
-from hom.wom import WomClient
 
 
 def valid_discord_id(value: str) -> bool:
@@ -27,45 +21,6 @@ def valid_discord_id(value: str) -> bool:
     )
 
 
-def read_discord_ids(data: bytes) -> t.List[str]:
-    """Validate the complete CSV before checking members or modifying keys."""
-    try:
-        rows = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
-        header = next(rows, None) or []
-        columns = [
-            index
-            for index, name in enumerate(header)
-            if name.strip().casefold() in {"discordid", "discord_id", "requested_by"}
-        ]
-        if len(columns) != 1:
-            raise ValueError(
-                "Include exactly one Discord ID column (discordId, discord_id or requested_by)."
-            )
-        ids: t.Dict[str, None] = {}
-        for row in rows:
-            if not row:
-                continue
-            if len(row) != len(header):
-                raise ValueError(f"Unexpected column count on line {rows.line_num}.")
-            value = row[columns[0]].strip()
-            if not value or value.casefold() == "null":
-                continue
-            if not valid_discord_id(value):
-                raise ValueError(f"Invalid Discord ID on line {rows.line_num}.")
-            ids[value] = None
-    except (UnicodeDecodeError, csv.Error) as error:
-        raise ValueError("Upload a valid UTF-8 CSV file.") from error
-    if not ids:
-        raise ValueError("The CSV contains no Discord IDs.")
-    return list(ids)
-
-
-class Leaver(t.NamedTuple):
-    discord_id: str
-    username: str
-    suffixes: t.List[str]
-
-
 async def has_left(guild: discord.Guild, discord_id: str) -> bool:
     """Only Discord's Unknown Member response confirms absence."""
     try:
@@ -75,25 +30,6 @@ async def has_left(guild: discord.Guild, discord_id: str) -> bool:
             raise
         return True
     return False
-
-
-async def find_leavers(
-    guild: discord.Guild, wom: WomClient, discord_ids: t.Sequence[str]
-) -> t.List[Leaver]:
-    leavers: t.List[Leaver] = []
-    for discord_id in discord_ids:
-        if guild.get_member(int(discord_id)) or not await has_left(guild, discord_id):
-            continue
-        developer = await wom.developer_api_keys(discord_id)
-        if developer is None:
-            raise ValueError(f"Could not check API keys for {discord_id}.")
-        active = [key for key in developer.keys if key.active]
-        counts = Counter(key.suffix for key in active)
-        suffixes = [key.suffix for key in active if not key.master and counts[key.suffix] == 1]
-        if suffixes:
-            username = developer.usernames[0] if developer.usernames else "Unknown"
-            leavers.append(Leaver(discord_id, username, suffixes))
-    return leavers
 
 
 def format_developer(discord_id: str, usernames: t.List[str]) -> str:
@@ -180,9 +116,6 @@ class RevokeConfirmation(discord.ui.View):
 
 
 class ApiKeys(commands.Cog):
-    def __init__(self) -> None:
-        self.running_guilds: t.Set[int] = set()
-
     @app_commands.guild_only()  # type: ignore
     @app_commands.describe(
         discord_id="Discord user ID of the developer",
@@ -486,153 +419,6 @@ class ApiKeys(commands.Cog):
         )
         if warnings:
             await interaction.followup.send(" ".join(warnings), ephemeral=True)
-
-    @app_commands.guild_only()  # type: ignore
-    @app_commands.describe(
-        discord_ids="UTF-8 CSV with a discordId, discord_id or requested_by column (up to 1 MiB).",
-        apply="Request confirmation to revoke the listed keys. Defaults to preview only.",
-    )
-    @app_commands.command(
-        name="revoke-server-leavers",
-        description="[Mod 🔒]: Preview or revoke API keys for users who left this server.",
-    )
-    async def revoke_server_leavers(
-        self,
-        interaction: discord.Interaction[commands.Bot],
-        discord_ids: discord.Attachment,
-        apply: bool = False,
-    ) -> None:
-        if not await utils.mod_check(interaction):
-            return
-        assert interaction.guild
-        guild = interaction.guild
-        if guild.id in self.running_guilds:
-            await interaction.response.send_message(
-                "A server leaver check is already running.", ephemeral=True
-            )
-            return
-        self.running_guilds.add(guild.id)
-        try:
-            await interaction.response.defer(ephemeral=True, thinking=True)
-            try:
-                if discord_ids.size > 1024 * 1024:
-                    raise ValueError("Upload a CSV no larger than 1 MiB.")
-                ids = read_discord_ids(await discord_ids.read())
-                leavers = await asyncio.wait_for(
-                    find_leavers(guild, t.cast(Bot, interaction.client).wom, ids), timeout=300
-                )
-            except (discord.HTTPException, asyncio.TimeoutError, ValueError) as error:
-                reason = (
-                    str(error)
-                    if isinstance(error, ValueError)
-                    else "Could not download the CSV or complete the membership checks."
-                )
-                await interaction.edit_original_response(content=f"{reason} No keys were revoked.")
-                return
-            await self.review_leavers(interaction, leavers, apply)
-        finally:
-            self.running_guilds.discard(guild.id)
-
-    async def review_leavers(
-        self,
-        interaction: discord.Interaction[commands.Bot],
-        leavers: t.List[Leaver],
-        apply: bool,
-    ) -> None:
-        if not leavers:
-            await interaction.edit_original_response(
-                content="No server leavers with eligible active keys."
-            )
-            return
-
-        count = sum(len(user.suffixes) for user in leavers)
-        heading = f"API keys to revoke: {count}. Server leavers: {len(leavers)}."
-        lines = [
-            f"{user.discord_id} ({' '.join(user.username.split())}) — keys: {len(user.suffixes)}"
-            for user in leavers
-        ]
-        view = RevokeConfirmation(interaction.user.id) if apply else None
-        heading += (
-            " Confirm within 60 seconds. This cannot be undone."
-            if apply
-            else " Preview only. No keys were revoked."
-        )
-        report = "\n".join(lines)
-        attachments: t.List[discord.File] = []
-        if len(heading) + len(report) + 10 <= 2000:
-            heading += "\n```\n" + report.replace("`", "ˋ") + "\n```"
-        else:
-            attachments.append(discord.File(io.BytesIO(report.encode()), filename="leavers.txt"))
-        await interaction.edit_original_response(
-            content=heading,
-            attachments=attachments,
-            view=view,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        if view is None:
-            return
-        if await view.wait() or not view.confirmed:
-            await interaction.edit_original_response(
-                content="Cancelled or expired. No keys were revoked.", view=None, attachments=[]
-            )
-            return
-
-        assert interaction.guild
-        await interaction.edit_original_response(
-            content="Rechecking membership and revoking keys…", view=None, attachments=[]
-        )
-        wom = t.cast(Bot, interaction.client).wom
-        revoked = 0
-        results: t.List[str] = []
-        deadline = time.monotonic() + 420
-        for user in leavers:
-            try:
-                if time.monotonic() >= deadline:
-                    break
-                absent = await has_left(interaction.guild, user.discord_id)
-            except (discord.HTTPException, asyncio.TimeoutError):
-                results.append(f"{user.discord_id}: membership check failed, skipped")
-                continue
-            if not absent:
-                results.append(f"{user.discord_id}: rejoined, skipped")
-                continue
-            confirmed = 0
-            for suffix in user.suffixes:
-                if time.monotonic() >= deadline:
-                    break
-                if await wom.revoke_api_key(user.discord_id, suffix) is not None:
-                    confirmed += 1
-            revoked += confirmed
-            results.append(f"{user.discord_id}: {confirmed}/{len(user.suffixes)} confirmed")
-
-        summary = f"Confirmed {revoked} of {count} API key revocations for server leavers."
-        if len(results) < len(leavers):
-            summary += f" Time limit reached. {len(leavers) - len(results)} users not processed."
-        if revoked < count:
-            summary += " Run a new preview to check remaining keys."
-        pages = [summary]
-        for line in results:
-            if len(pages[-1]) + len(line) + 1 > 1900:
-                pages.append("")
-            pages[-1] += "\n" + line
-        for index, page in enumerate(pages):
-            if index == 0:
-                await interaction.edit_original_response(content=page)
-            else:
-                await interaction.followup.send(page, ephemeral=True)
-            try:
-                logged = await utils.send_log_message(
-                    interaction,
-                    "**Server leaver API keys**\n" + page,
-                    mod=interaction.user,
-                    use_mod_username=True,
-                )
-            except discord.HTTPException:
-                logged = None
-            if logged is None:
-                await interaction.followup.send(
-                    "Could not write to the moderator log.", ephemeral=True
-                )
 
 
 async def setup(bot: Bot) -> None:
