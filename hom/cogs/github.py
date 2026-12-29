@@ -297,7 +297,7 @@ class CreateGitHubIssueModal(discord.ui.Modal):
         self.source_message = source_message
 
         self.issue_repository: discord.ui.Select[t.Any] = discord.ui.Select(
-            placeholder="Select a repository...",
+            placeholder="Select a repository",
             options=GITHUB_REPOSITORY_OPTIONS,
             min_values=1,
             max_values=1,
@@ -351,7 +351,7 @@ class CreateGitHubIssueModal(discord.ui.Modal):
             return
 
         await interaction.response.send_message(
-            "Creating GitHub issue...",
+            "Creating a GitHub issue",
             ephemeral=True,
         )
         await self.cog.create_issue_from_values(
@@ -548,7 +548,7 @@ class GitHub(commands.GroupCog, name="github"):
             return
 
         await interaction.response.send_message(
-            "Creating GitHub issue...",
+            "Creating a GitHub issue",
             ephemeral=True,
         )
         await self.create_issue_from_values(

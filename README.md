@@ -128,7 +128,8 @@ Helpful Old Man is licensed under the [MIT License]
 
 Choose **Developer API Key** in the configured support channel. The private
 menu lists only active keys, newest first. Each entry shows the project,
-creation date and last four characters. If you have multiple active keys,
+creation date and masked key, e.g. `Tracker` (`••••••••1a4b`).
+If you have multiple active keys,
 choose **Revoke API Key**, then select the project and suffix.
 Full keys are delivered only by DM and cannot be retrieved from the list.
 

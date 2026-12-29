@@ -93,7 +93,7 @@ async def _build_group_lookup_permission_message(
 class GroupIdModal(discord.ui.Modal, title="Group Lookup"):
     group_id: discord.ui.TextInput["GroupIdModal"] = discord.ui.TextInput(
         label="Group ID",
-        placeholder="Enter a group ID...",
+        placeholder="Enter a group ID",
         min_length=1,
         max_length=6,
     )
@@ -162,7 +162,7 @@ class GroupIdModal(discord.ui.Modal, title="Group Lookup"):
 class PlayerGroupModal(discord.ui.Modal, title="Player Lookup"):
     rsn: discord.ui.TextInput["PlayerGroupModal"] = discord.ui.TextInput(
         label="Runescape Name",
-        placeholder="Enter a username...",
+        placeholder="Enter a username",
         default="",
         min_length=1,
         max_length=12,
@@ -437,7 +437,7 @@ class ApproveDenyGroupRequest(discord.ui.View):
 
         data = await interaction.client.wom.get_group(group_id)
         if data is None:
-            await interaction.followup.send("Could not find group...", ephemeral=True)
+            await interaction.followup.send("Could not find that group.", ephemeral=True)
             return
 
         matches_ticket = channel.topic == f"Groups {Constants.ARROW} Verify my group"
@@ -528,7 +528,7 @@ class ApproveDenyGroupRequest(discord.ui.View):
 
         data = await interaction.client.wom.get_group(group_id)
         if data is None:
-            await interaction.followup.send("Could not find group...", ephemeral=True)
+            await interaction.followup.send("Could not find that group.", ephemeral=True)
             return
 
         channel = await _get_ticket_channel(interaction)

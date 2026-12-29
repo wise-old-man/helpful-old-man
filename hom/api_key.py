@@ -10,8 +10,10 @@ from discord.ext import commands
 
 from hom import utils
 from hom.bot import Bot
+from hom.cogs.api_keys import API_KEY_REQUEST_DM
 from hom.cogs.api_keys import format_developer
 from hom.cogs.api_keys import format_project
+from hom.cogs.api_keys import format_project_key
 from hom.cogs.api_keys import issue_api_key
 from hom.cogs.api_keys import send_revocation_log
 from hom.config import Constants
@@ -19,6 +21,8 @@ from hom.wom import ApiKeyDetails
 
 Interaction = discord.Interaction[commands.Bot]
 MAX_ACTIVE_KEYS = 5
+# Leave room for full project names, masks, dates and warnings in a 4096-character embed.
+KEYS_PER_MENU = 22
 _busy: t.Set[int] = set()
 _drafts: t.Dict[int, t.Tuple[str, str, asyncio.TimerHandle]] = {}
 
@@ -57,7 +61,7 @@ async def start_api_key_request(interaction: Interaction) -> None:
 
     # WOM returns newest first. Send overflow immediately, without navigation buttons.
     active = [key for key in developer.keys if key.active]
-    for start in range(0, max(1, len(active)), 25):
+    for start in range(0, max(1, len(active)), KEYS_PER_MENU):
         menu = KeyMenu(interaction.user.id, active, start)
         embed = menu.summary()
         if start == 0:
@@ -107,7 +111,7 @@ class KeyHelp(discord.ui.View):
             return
         self.stop()
         await interaction.edit_original_response(
-            content="Opening your support ticket…", embed=None, view=None
+            content="Opening your support ticket", embed=None, view=None
         )
         await utils.create_ticket_for_user(
             interaction,
@@ -131,7 +135,7 @@ class KeyMenu(KeyHelp):
     def __init__(self, owner: int, active: t.List[ApiKeyDetails], start: int = 0) -> None:
         super().__init__(owner)
         # Discord allows up to 25 options. Check suffix uniqueness across the whole account.
-        self.active = active[start : start + 25]
+        self.active = active[start : start + KEYS_PER_MENU]
         self.options = {k.suffix: k for k in self.active if manageable(k, active)}
         self.create.disabled = len(active) >= MAX_ACTIVE_KEYS
         self.revoke.disabled = not self.options
@@ -176,8 +180,9 @@ class KeySelection(KeyHelp):
         self.remove_item(self.help_ticket)
         self.options = options
         for key in options.values():
-            name = " ".join(key.application.splitlines())
-            self.choose_key.add_option(label=f"{name[:90]} (…{key.suffix})", value=key.suffix)
+            self.choose_key.add_option(
+                label=format_project_key(key, dropdown=True), value=key.suffix
+            )
 
     @discord.ui.select(cls=discord.ui.Select, placeholder="Choose a key to revoke", row=1)
     async def choose_key(
@@ -284,7 +289,7 @@ async def apply_request(
 
 async def open_dm(interaction: Interaction, member: discord.Member) -> t.Optional[discord.Message]:
     try:
-        return await member.send("Checking your Wise Old Man API key request…")
+        return await member.send(API_KEY_REQUEST_DM)
     except discord.HTTPException:
         embed = discord.Embed(title="How to enable server DMs", color=Constants.BLUE)
         embed.set_image(url="attachment://enable-dms.png")
@@ -331,7 +336,7 @@ async def change_key(
         if details is None:
             return " ".join(warnings)
         clear_draft(member.id)
-        return " ".join([f"Key ending in …{details.suffix} was sent by DM.", *warnings])
+        return " ".join([f"API key for {format_project_key(details)} was sent by DM.", *warnings])
 
     if not manageable(selected, developer.keys):
         return await notice("That key is unavailable or ambiguous. Reopen Developer API Key.")
@@ -346,10 +351,11 @@ async def change_key(
     )
     if revoked is None:
         result = (
-            f"Could not confirm revocation of …{selected.suffix}. Check your keys before retrying."
+            f"Could not confirm revocation of the API key for {format_project_key(selected)}. "
+            "Check your keys before retrying."
         )
     else:
-        result = f"Key ending in …{selected.suffix} was revoked."
+        result = f"API key for {format_project_key(selected)} was revoked."
     if not logged:
         result += " Could not write to the moderator log."
     return await notice(result)

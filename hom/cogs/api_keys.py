@@ -12,6 +12,8 @@ from hom.config import Config
 from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
+API_KEY_REQUEST_DM = "Processing your Wise Old Man API key request"
+
 
 def valid_discord_id(value: str) -> bool:
     return (
@@ -46,9 +48,25 @@ def format_created(created_at: t.Optional[datetime.datetime]) -> str:
     return discord.utils.format_dt(created_at, style="D") if created_at else "Unknown"
 
 
-def format_project(key: ApiKeyDetails, *, name_limit: int = 500) -> str:
+def masked_key(suffix: str) -> str:
+    return "•" * 8 + suffix[-4:]
+
+
+def format_project_key(
+    key: ApiKeyDetails, *, name_limit: int = 500, dropdown: bool = False
+) -> str:
     name = " ".join(key.application.splitlines()).replace("`", "ˋ")
-    return f"Project: `{name[:name_limit]}` (`…{key.suffix}`) {format_created(key.created_at)}"
+    mask = masked_key(key.suffix)
+    if dropdown:
+        # Option labels are plain text and limited to 100 characters.
+        ending = f" ({mask})"
+        return name[: 100 - len(ending)] + ending
+    return f"`{name[:name_limit]}` (`{mask}`)"
+
+
+def format_project(key: ApiKeyDetails, *, name_limit: int = 500) -> str:
+    label = format_project_key(key, name_limit=name_limit)
+    return f"Project: {label} {format_created(key.created_at)}"
 
 
 async def send_revocation_log(
@@ -113,9 +131,9 @@ async def issue_api_key(
     key = created.key
     warnings: t.List[str] = []
     details = ApiKeyDetails(project, key[-4:], True, created.created_at)
-    code_project = project.replace("`", "ˋ")
+    label = format_project_key(details)
     title = "API Key Created (self)" if self_service else "API Key Created"
-    secret = f"||`{key}`||" if self_service else f"`{key}`"
+    secret = f"||`{key}`||"
     message = (
         f"**{title}**\n{format_project(details)}\n"
         f"Requested by: {requester.mention}, `{requester.id}`, `{requester.name}`"
@@ -127,14 +145,14 @@ async def issue_api_key(
     try:
         await dm.edit(
             content=(
-                f"Wise Old Man API key for `{code_project}`:\n{secret}\n\n"
+                f"Wise Old Man API key for {label}:\n{secret}\n\n"
                 "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
             ),
             allowed_mentions=discord.AllowedMentions.none(),
         )
     except discord.HTTPException:
         warnings.append(
-            f"Key …{details.suffix} was created but DM delivery failed. "
+            f"API key for {label} was created but DM delivery failed. "
             "Revoke that key before retrying."
         )
         message += "\nDM delivery failed."
@@ -313,12 +331,12 @@ class ApiKeys(commands.Cog):
             if len(keys) != 1:
                 reason = "Multiple active keys match" if keys else "No active key matches"
                 await interaction.edit_original_response(
-                    content=f"{reason} `…{suffix}` for {target}. No keys were revoked.",
+                    content=f"{reason} `{masked_key(suffix)}` for {target}. No keys were revoked.",
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return
             view.confirm.label = "Revoke key"
-            question = f"Revoke only the API key ending in `…{suffix}` for {target}?"
+            question = f"Revoke this API key for {target}?"
         elif not keys:
             await interaction.edit_original_response(
                 content=f"No active API keys for {target}.",
@@ -329,7 +347,7 @@ class ApiKeys(commands.Cog):
             question = f"Revoke all active API keys for {target}? **{len(keys)}** active."
 
         # Keep the original command reply public and the confirmation buttons private.
-        await interaction.edit_original_response(content="Awaiting moderator confirmation…")
+        await interaction.edit_original_response(content="Awaiting moderator confirmation")
         pages = [""]
         for key in keys:
             line = format_project(key)
@@ -364,7 +382,7 @@ class ApiKeys(commands.Cog):
             return
 
         await prompt.delete()
-        await interaction.edit_original_response(content="Revoking API keys…")
+        await interaction.edit_original_response(content="Revoking API keys")
         projects: t.List[ApiKeyDetails] = []
         for key in keys:
             revoked = await wom.revoke_api_key(discord_id, key.suffix)
@@ -387,7 +405,8 @@ class ApiKeys(commands.Cog):
         if projects:
             if suffix is not None:
                 date = format_created(projects[0].created_at)
-                replies = [f"Revoked the API key ending in `…{suffix}` ({date}) for {target}."]
+                label = format_project_key(projects[0])
+                replies = [f"Revoked the API key for {label} ({date}). Developer: {target}."]
             else:
                 replies = [result]
                 for key in projects:
@@ -436,7 +455,7 @@ class ApiKeys(commands.Cog):
             await interaction.followup.send(reason, ephemeral=True)
 
         try:
-            dm = await requester.send("Generating API key...")
+            dm = await requester.send(API_KEY_REQUEST_DM)
         except discord.HTTPException:
             await private_error(
                 f"Could not DM {requester.mention}. Ask them to enable DMs. No key was created.",
@@ -449,12 +468,12 @@ class ApiKeys(commands.Cog):
             return
 
         timestamp = format_created(details.created_at)
-        name = discord.utils.escape_markdown(project)
+        label = format_project_key(details)
         await interaction.edit_original_response(
             embed=discord.Embed(
                 color=0x64D85B,
                 description=(
-                    f'✅ API key created for "{name}" (`…{details.suffix}`, {timestamp}). '
+                    f"✅ API key created for {label} ({timestamp}). "
                     f"A DM has been sent to {requester.mention}."
                 ),
             ),
