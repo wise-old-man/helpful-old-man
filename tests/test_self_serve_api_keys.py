@@ -47,7 +47,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         return self.interaction.edit_original_response.await_args.kwargs["view"]
 
     async def submit(self, project="Tracker", description="Clan stats"):
-        modal = api_key.ApiKeyModal(self.member.id)
+        modal = api_key.ApiKeyModal(api_key.KeyMenu(self.member.id, []))
         modal.project._value = project
         modal.description._value = description
         await modal.on_submit(self.interaction)
@@ -165,6 +165,67 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertIn("…0025", extra["embed"].description)
         self.assertLessEqual(len(summary), 4096)
 
+        await extra["view"].on_timeout()
+        self.interaction.followup.send.return_value.delete.assert_awaited_once_with()
+        self.interaction.edit_original_response.return_value.delete.assert_not_awaited()
+
+    async def test_idle_menu_deletes_only_its_private_reply(self):
+        menu = await self.open_menu()
+        self.assertEqual(menu.timeout, 300)
+        reply = self.interaction.edit_original_response.return_value
+        reply.delete.assert_not_awaited()
+        await menu.on_timeout()
+        reply.delete.assert_awaited_once_with()
+        self.interaction.message.delete.assert_not_called()
+
+    async def test_moderator_revocation_expires_without_a_countdown(self):
+        self.keys.append(self.active)
+        self.interaction.followup.send = AsyncMock()
+        with patch("hom.utils.mod_check", return_value=True), patch(
+            "hom.cogs.api_keys.RevokeConfirmation.wait", return_value=True
+        ):
+            await ApiKeys.revoke_api_key.callback(ApiKeys(), self.interaction, str(self.member.id))
+        prompt = self.interaction.followup.send
+        self.assertEqual(prompt.await_args.kwargs["view"].timeout, 300)
+        self.assertIn("cannot be undone", prompt.await_args.args[0])
+        self.assertNotRegex(prompt.await_args.args[0], r"seconds|minutes")
+        prompt.return_value.delete.assert_awaited_once_with()
+        self.wom.revoke_api_key.assert_not_awaited()
+
+    async def test_revocation_timeout_clears_the_menu_without_revoking(self):
+        self.keys.extend([self.active, self.active._replace(suffix="5678")])
+        menu = await self.open_menu()
+        await menu.revoke.callback(self.interaction)
+        selection = self.interaction.response.edit_message.await_args.kwargs["view"]
+        selection.choose_key._refresh_state(self.interaction, {"values": ["5678"]})
+        await selection.choose_key.callback(self.interaction)
+        prompt = self.interaction.response.edit_message.await_args.kwargs["view"]
+        self.assertTrue(menu.is_finished())
+        self.assertTrue(selection.is_finished())
+        self.assertEqual(prompt.timeout, 300)
+        text = self.interaction.response.edit_message.await_args.kwargs["content"]
+        self.assertIn("permanently revokes", text)
+        self.assertNotRegex(text, r"seconds|minutes")
+        await prompt.on_timeout()
+        self.interaction.edit_original_response.return_value.delete.assert_awaited_once_with()
+        self.wom.revoke_api_key.assert_not_awaited()
+
+    async def test_form_can_outlive_its_menu(self):
+        menu = await self.open_menu()
+        await menu.create.callback(self.interaction)
+        modal = self.interaction.response.send_modal.await_args.args[0]
+        menu.stop()
+        await menu.on_timeout()
+        self.interaction.edit_original_response.reset_mock(return_value=True)
+        modal.project._value = "Tracker"
+        modal.description._value = "Stats"
+        await modal.on_submit(self.interaction)
+        self.interaction.response.defer.assert_awaited_with(ephemeral=True, thinking=True)
+        self.interaction.edit_original_response.return_value.delete.assert_awaited_once_with(
+            delay=300
+        )
+        self.dm.delete.assert_not_awaited()
+
     async def test_expired_ticket_click_can_be_retried_without_duplicate_tickets(self):
         with patch("hom.utils.create_ticket_for_user") as ticket:
             menu = api_key.KeyMenu(self.member.id, [self.active])
@@ -196,19 +257,23 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
     async def test_closed_dms_keep_private_draft_and_block_all_changes(self):
         self.member.send.side_effect = discord.Forbidden(Mock(status=403), "closed")
         await self.submit()
-        self.assertEqual(api_key.ApiKeyModal(self.member.id).description.default, "Clan stats")
-        self.assertIsNone(api_key.ApiKeyModal(999).project.default)
+        self.assertEqual(
+            api_key.ApiKeyModal(api_key.KeyMenu(self.member.id, [])).description.default,
+            "Clan stats",
+        )
+        self.assertIsNone(api_key.ApiKeyModal(api_key.KeyMenu(999, [])).project.default)
         self.keys.append(self.active)
         await self.confirm()
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
+        self.interaction.edit_original_response.return_value.delete.assert_awaited_with(delay=300)
         self.assertIn(
             "Direct Messages", self.interaction.edit_original_response.await_args.kwargs["content"]
         )
 
     async def test_reject_blank_form_and_foreign_user(self):
         await self.submit(project="   ")
-        await api_key.ApiKeyModal(999).on_submit(self.interaction)
+        await api_key.ApiKeyModal(api_key.KeyMenu(999, [])).on_submit(self.interaction)
         self.assertFalse(await api_key.KeyMenu(999, []).interaction_check(self.interaction))
         self.member.send.assert_not_awaited()
         self.wom.create_api_key.assert_not_awaited()
@@ -356,6 +421,9 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         prompt = self.interaction.response.edit_message.await_args.kwargs["view"]
         await prompt.cancel.callback(self.interaction)
         self.assertTrue(prompt.is_finished())
+        self.assertEqual(
+            self.interaction.response.edit_message.await_args.kwargs["delete_after"], 300
+        )
         self.wom.revoke_api_key.assert_not_awaited()
         self.member.send.assert_not_awaited()
 

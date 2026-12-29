@@ -1,4 +1,3 @@
-import asyncio
 import datetime
 import functools
 import io
@@ -27,6 +26,7 @@ __all__ = (
     "get_user_ticket_channel",
     "mod_check",
     "send_log_message",
+    "send_support_notice",
     "set_flag_autocomplete",
     "set_flag",
 )
@@ -99,6 +99,14 @@ def build_support_embed(guild: discord.Guild) -> discord.Embed:
     return embed
 
 
+async def send_support_notice(
+    interaction: discord.Interaction[commands.Bot], content: str
+) -> None:
+    """Schedule cleanup without delaying ticket creation or logging."""
+    reply = await interaction.followup.send(content, ephemeral=True, wait=True)
+    await reply.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
+
+
 async def create_ticket_for_user(
     interaction: discord.Interaction[commands.Bot],
     instructions: str,
@@ -111,9 +119,7 @@ async def create_ticket_for_user(
     existing_ticket_channel = get_user_ticket_channel(interaction.guild, interaction.user)
     if existing_ticket_channel:
         msg_content = f":envelope:  Click [here]({existing_ticket_channel.jump_url}) to view your open ticket."
-        msg = await interaction.followup.send(content=msg_content, ephemeral=True, wait=True)
-        await asyncio.sleep(15)
-        await msg.delete()
+        await send_support_notice(interaction, msg_content)
         return existing_ticket_channel
 
     channel_name = f"help-{interaction.user.display_name[:15]}"
@@ -167,9 +173,7 @@ async def create_ticket_for_user(
     else:
         await new_text_channel.send(f"{interaction.user.mention}", embed=embed, view=ticket_view)
 
-    msg = await interaction.followup.send(content, ephemeral=True, wait=True)
-    await asyncio.sleep(15)
-    await msg.delete()
+    await send_support_notice(interaction, content)
 
     log_content = (
         f"({new_text_channel.topic}) Ticket opened for user:\n`{interaction.user.display_name}`, `{interaction.user.name}`, `{interaction.user.id}`"
@@ -267,8 +271,8 @@ async def update_ticket_for_user(
     assert isinstance(interaction.channel, discord.TextChannel)
 
     if not (message := await get_original_message(interaction.channel)):
-        await interaction.followup.send(
-            f"{Constants.DENIED} Could not get original message.", ephemeral=True
+        await send_support_notice(
+            interaction, f"{Constants.DENIED} Could not get original message."
         )
         return None
 

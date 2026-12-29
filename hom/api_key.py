@@ -18,6 +18,7 @@ from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
 Interaction = discord.Interaction[commands.Bot]
+MAX_ACTIVE_KEYS = 5
 _busy: t.Set[int] = set()
 _drafts: t.Dict[int, t.Tuple[str, str, asyncio.TimerHandle]] = {}
 
@@ -35,7 +36,9 @@ def manageable(key: ApiKeyDetails, keys: t.List[ApiKeyDetails]) -> bool:
 async def start_api_key_request(interaction: Interaction) -> None:
     if not isinstance(interaction.user, discord.Member) or interaction.user.bot:
         await interaction.response.send_message(
-            "Only server members can use this menu.", ephemeral=True
+            "Only server members can use this menu.",
+            ephemeral=True,
+            delete_after=Constants.SUPPORT_REPLY_SECONDS,
         )
         return
 
@@ -45,9 +48,10 @@ async def start_api_key_request(interaction: Interaction) -> None:
         str(interaction.user.id)
     )
     if developer is None:
-        await interaction.edit_original_response(
+        help_view = KeyHelp(interaction.user.id)
+        help_view.reply = await interaction.edit_original_response(
             content="Could not load your API keys. Try again or ask a moderator.",
-            view=KeyHelp(interaction.user.id),
+            view=help_view,
         )
         return
 
@@ -57,19 +61,31 @@ async def start_api_key_request(interaction: Interaction) -> None:
         menu = KeyMenu(interaction.user.id, active, start)
         embed = menu.summary()
         if start == 0:
-            await interaction.edit_original_response(embed=embed, view=menu)
+            menu.reply = await interaction.edit_original_response(embed=embed, view=menu)
         else:
-            await interaction.followup.send(embed=embed, view=menu, ephemeral=True)
+            menu.reply = await interaction.followup.send(
+                embed=embed, view=menu, ephemeral=True, wait=True
+            )
 
 
 class KeyHelp(discord.ui.View):
-    def __init__(self, owner: int, *, timeout: int = 300) -> None:
-        super().__init__(timeout=timeout)
+    def __init__(self, owner: int) -> None:
+        super().__init__(timeout=Constants.SUPPORT_REPLY_SECONDS)
         self.owner = owner
+        self.reply: t.Optional[discord.Message] = None
+
+    async def on_timeout(self) -> None:
+        if self.reply is not None:
+            with suppress(discord.NotFound):
+                await self.reply.delete()
 
     async def interaction_check(self, interaction: discord.Interaction[t.Any]) -> bool:
         if self.is_finished() or self.owner != interaction.user.id:
-            await interaction.response.send_message("This menu is unavailable.", ephemeral=True)
+            await interaction.response.send_message(
+                "This menu is unavailable.",
+                ephemeral=True,
+                delete_after=Constants.SUPPORT_REPLY_SECONDS,
+            )
             return False
         return True
 
@@ -104,7 +120,10 @@ class KeyHelp(discord.ui.View):
     async def cancel(self, interaction: Interaction, _: discord.ui.Button["KeyHelp"]) -> None:
         self.stop()
         await interaction.response.edit_message(
-            content="Cancelled. No keys changed.", embed=None, view=None
+            content="Cancelled. No keys changed.",
+            embed=None,
+            view=None,
+            delete_after=Constants.SUPPORT_REPLY_SECONDS,
         )
 
 
@@ -114,7 +133,7 @@ class KeyMenu(KeyHelp):
         # Discord allows up to 25 options. Check suffix uniqueness across the whole account.
         self.active = active[start : start + 25]
         self.options = {k.suffix: k for k in self.active if manageable(k, active)}
-        self.create.disabled = bool(active)
+        self.create.disabled = len(active) >= MAX_ACTIVE_KEYS
         self.revoke.disabled = not self.options
         # Discord adds inherited buttons first. Place support after the key actions.
         self.remove_item(self.help_ticket)
@@ -138,14 +157,16 @@ class KeyMenu(KeyHelp):
 
     @discord.ui.button(label="Create API Key", style=discord.ButtonStyle.success, row=0)
     async def create(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        await interaction.response.send_modal(ApiKeyModal(self.owner))
+        await interaction.response.send_modal(ApiKeyModal(self))
 
     @discord.ui.button(label="Revoke API Key", style=discord.ButtonStyle.danger, row=0)
     async def revoke(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
         if len(self.active) == 1:
-            await KeyConfirmation.show(interaction, self.active[0])
+            await KeyConfirmation.show(interaction, self.active[0], self.reply)
         else:
-            await interaction.response.edit_message(view=KeySelection(self.owner, self.options))
+            selection = KeySelection(self.owner, self.options)
+            selection.reply = self.reply
+            await interaction.response.edit_message(view=selection)
         self.stop()
 
 
@@ -162,22 +183,26 @@ class KeySelection(KeyHelp):
     async def choose_key(
         self, interaction: Interaction, select: discord.ui.Select["KeySelection"]
     ) -> None:
-        await KeyConfirmation.show(interaction, self.options[select.values[0]])
+        await KeyConfirmation.show(interaction, self.options[select.values[0]], self.reply)
         self.stop()
 
 
 class KeyConfirmation(KeyHelp):
     def __init__(self, owner: int, key: ApiKeyDetails) -> None:
-        super().__init__(owner, timeout=60)
+        super().__init__(owner)
         self.remove_item(self.help_ticket)
         self.key = key
 
     @classmethod
-    async def show(cls, interaction: Interaction, key: ApiKeyDetails) -> None:
+    async def show(
+        cls, interaction: Interaction, key: ApiKeyDetails, reply: t.Optional[discord.Message]
+    ) -> None:
+        prompt = cls(interaction.user.id, key)
+        prompt.reply = reply
         await interaction.response.edit_message(
-            content=f"{format_project(key)}\nThis permanently revokes the selected key. Confirm within 60 seconds.",
+            content=f"{format_project(key)}\nThis permanently revokes the selected key.",
             embed=None,
-            view=cls(interaction.user.id, key),
+            view=prompt,
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
@@ -198,29 +223,39 @@ class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
         label="Project description", style=discord.TextStyle.paragraph, max_length=1000
     )
 
-    def __init__(self, owner: int) -> None:
+    def __init__(self, menu: KeyMenu) -> None:
         super().__init__(timeout=900)
-        self.owner = owner
-        draft = _drafts.get(owner)
+        self.menu = menu
+        self.owner = menu.owner
+        draft = _drafts.get(self.owner)
         if draft:
             self.project.default, self.description.default = draft[:2]
 
     async def on_submit(self, interaction: discord.Interaction[t.Any]) -> None:
         if interaction.user.id != self.owner:
-            await interaction.response.send_message("This form is unavailable.", ephemeral=True)
+            await interaction.response.send_message(
+                "This form is unavailable.",
+                ephemeral=True,
+                delete_after=Constants.SUPPORT_REPLY_SECONDS,
+            )
             return
-        # The form was opened from a private component. Replace that menu on submit.
-        await interaction.response.defer()
+        # The form can outlive its menu. Use a new private reply if the menu expired.
+        expired = self.menu.is_finished()
+        self.menu.stop()
+        await interaction.response.defer(ephemeral=True, thinking=expired)
         project, description = self.project.value.strip(), self.description.value.strip()
         if not project or not description:
-            await interaction.edit_original_response(
-                content="Please enter a project name and description.", embed=None, view=None
-            )
+            await finish_request(interaction, "Please enter a project name and description.")
             return
         clear_draft(self.owner)
         timer = asyncio.get_running_loop().call_later(900, clear_draft, self.owner)
         _drafts[self.owner] = (project, description, timer)
         await apply_request(interaction, project, description=description)
+
+
+async def finish_request(interaction: Interaction, content: str) -> None:
+    reply = await interaction.edit_original_response(content=content, embed=None, view=None)
+    await reply.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
 
 
 async def apply_request(
@@ -232,9 +267,7 @@ async def apply_request(
 ) -> None:
     member = interaction.user
     if not isinstance(member, discord.Member) or member.id in _busy:
-        await interaction.edit_original_response(
-            content="Request unavailable. Reopen Developer API Key.", view=None
-        )
+        await finish_request(interaction, "Request unavailable. Reopen Developer API Key.")
         return
 
     # Serialize submissions across all of this member's menus in this bot process.
@@ -244,7 +277,7 @@ async def apply_request(
         if dm is None:
             return
         result = await change_key(interaction, member, dm, project, description, selected)
-        await interaction.edit_original_response(content=result, embed=None, view=None)
+        await finish_request(interaction, result)
     finally:
         _busy.discard(member.id)
 
@@ -256,12 +289,13 @@ async def open_dm(interaction: Interaction, member: discord.Member) -> t.Optiona
         embed = discord.Embed(title="How to enable server DMs", color=Constants.BLUE)
         embed.set_image(url="attachment://enable-dms.png")
         with closing(discord.File("hom/assets/enable-dms.png")) as file:
-            await interaction.edit_original_response(
+            reply = await interaction.edit_original_response(
                 content="I couldn't DM you. No key was changed. Enable **Direct Messages** in this server's **Privacy Settings** and try again.",
                 embed=embed,
                 attachments=[file],
                 view=None,
             )
+        await reply.delete(delay=Constants.SUPPORT_REPLY_SECONDS)
         return None
 
 
@@ -286,9 +320,10 @@ async def change_key(
     if developer is None:
         return await notice("Could not load your keys. No changes made. Please try again.")
     if selected is None:
-        if any(k.active for k in developer.keys):
+        if sum(k.active for k in developer.keys) >= MAX_ACTIVE_KEYS:
             return await notice(
-                "You already have an active key. Reopen Developer API Key to manage it."
+                f"You have reached the limit of {MAX_ACTIVE_KEYS} active keys. "
+                "Open a support ticket if you need another key."
             )
         details, warnings = await issue_api_key(
             interaction, member, project, dm, self_service=True, description=description
