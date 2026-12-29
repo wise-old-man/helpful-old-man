@@ -78,7 +78,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(menu.revoke.disabled)
         await menu.create.callback(self.interaction)
         modal = self.interaction.response.send_modal.await_args.args[0]
-        self.assertEqual((modal.project.max_length, modal.description.max_length), (25, 100))
+        self.assertEqual((modal.project.max_length, modal.description.max_length), (50, 1250))
         await self.submit()
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", "Tracker")
         self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
@@ -87,6 +87,15 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertIn("…abcd", self.log.await_args.args[1])
         self.assertNotIn(self.member.id, api_key._drafts)
         self.assert_private()
+
+    async def test_maximum_project_details_fit_moderator_log(self):
+        project = "P" * 50
+        description = "*" * 1250
+        await self.submit(project, description)
+        self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", project)
+        message = self.log.await_args.args[1]
+        self.assertIn(discord.utils.escape_markdown(description), message)
+        self.assertLessEqual(len(message), 4096)
 
     async def test_four_buttons_and_active_key_states(self):
         for keys in ([], [self.active], [self.active, self.active._replace(suffix="5678")]):

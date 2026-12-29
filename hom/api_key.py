@@ -210,10 +210,10 @@ class KeyConfirmation(KeyHelp):
 
 class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
     project: discord.ui.TextInput["ApiKeyModal"] = discord.ui.TextInput(
-        label="Project name", max_length=25
+        label="Project name", max_length=50
     )
     description: discord.ui.TextInput["ApiKeyModal"] = discord.ui.TextInput(
-        label="Project description", style=discord.TextStyle.paragraph, max_length=100
+        label="Project description", style=discord.TextStyle.paragraph, max_length=1250
     )
 
     def __init__(self, owner: int) -> None:
