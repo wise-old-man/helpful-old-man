@@ -124,6 +124,33 @@ Every time you save a python file in the `hom` directory, the bot will restart.
 Helpful Old Man is licensed under the [MIT License]
 (https://github.com/wise-old-man/helpful-old-man/blob/main/LICENSE).
 
+## Self-service API keys
+
+Choose **Developer API Key** in the configured support channel. The private
+menu lists only active keys, newest first. Each entry shows the project,
+creation date and last four characters. If you have multiple active keys,
+choose **Revoke**, then select the project and suffix.
+Full keys are delivered only by DM and cannot be retrieved from the list.
+
+- **Create** is available whenever you have no active keys, including
+  after a moderator revokes your last key. Enter a project name (up to 100 characters)
+  and description (up to 1,000 characters). HOM keeps a draft in memory for 15 minutes
+  after submission and clears it on successful delivery. The description goes
+  to the moderator log. WOM stores the project name.
+- **Revoke** is enabled when you have an active key you can revoke. Confirm
+  within 60 seconds. Master keys and duplicate active suffixes require moderator help.
+- **Open Support Ticket** is available for additional keys, delivery issues and other questions.
+
+HOM checks DM availability and refreshes the member's keys before making
+changes. It prevents overlapping self-service requests per member within
+one bot process. WOM does not enforce a one-key limit across processes.
+Successful delivery grants the API Consumer role. Revoking a key leaves the
+role in place. Leaving the server triggers the normal departure checks.
+
+This menu uses the configured WOM API. To test without issuing real keys,
+run `python -m unittest discover -s tests` with the usual HOM environment
+variables set. The tests mock Discord and WOM network requests.
+
 ## Create an API key
 
 Moderators can run `/create-api-key project:<name> requester:<member>`. HOM checks

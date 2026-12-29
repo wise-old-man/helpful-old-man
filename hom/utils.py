@@ -79,7 +79,7 @@ def build_support_embed(guild: discord.Guild) -> discord.Embed:
         "- Opt out of all tracking\n- Approve a pending name change\n"
         "- Delete name change history\n- Other\n\n"
         f"**Patreon** {Constants.ARROW} Request help with Patreon "
-        f"benefits\n\n**API Key** {Constants.ARROW} Request an API key for development\n\n"
+        f"benefits\n\n**Developer API Key** {Constants.ARROW} Create or manage your API keys\n\n"
         f"**Other** {Constants.ARROW} Request assistance for all other inquiries"
     )
 

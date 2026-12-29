@@ -4,6 +4,7 @@ import discord
 from discord.ext import commands
 
 from hom import utils
+from hom.api_key import start_api_key_request
 from hom.cogs.group import GroupIdModal
 from hom.cogs.group import PlayerGroupModal
 from hom.config import Config
@@ -108,18 +109,18 @@ class Support(discord.ui.View):
         interaction: discord.Interaction[commands.Bot],
         button: discord.ui.Button[ViewT],
     ) -> None:
-        assert isinstance(self, Support)
-        instructions = (
-            "If you'd like to get an API Key, please tell us your project's name and we'll create "
-            f"you a new API key.\n\n{Constants.FOOTER}"
-        )
+        if interaction.channel_id == Config.HOM_SUPPORT_CHANNEL:
+            await start_api_key_request(interaction)
+            return
 
+        # /support reassign should update the ticket, not manage the moderator's keys.
         await interaction.response.defer()
-        channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
-        if interaction.channel == channel:
-            await utils.create_ticket_for_user(interaction, instructions, button.label)
-        else:
-            await utils.update_ticket_for_user(interaction, instructions, button.label)
+        await utils.update_ticket_for_user(
+            interaction,
+            "Please tell us your project's name and what you need help with. "
+            f"Never post your API key here.\n\n{Constants.FOOTER}",
+            button.label,
+        )
 
     @discord.ui.button(
         label="Other",
