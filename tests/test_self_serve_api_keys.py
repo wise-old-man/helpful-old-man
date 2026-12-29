@@ -104,7 +104,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
                 buttons = [b for row in menu.to_components() for b in row["components"]]
                 self.assertEqual(
                     [b["label"] for b in buttons],
-                    ["Create", "Revoke", "Open Support Ticket", "Cancel"],
+                    ["Create API Key", "Revoke API Key", "Open Support Ticket", "Cancel"],
                 )
                 self.assertEqual(
                     [b["disabled"] for b in buttons], [bool(keys), not keys, False, False]
@@ -141,7 +141,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         await menu.revoke.callback(self.interaction)
         selector = self.interaction.response.edit_message.await_args.kwargs["view"]
         self.assertEqual(
-            [option.value for option in selector.choose_key.options], ["1234", "5678"]
+            [option.value for option in selector.choose_key.options], ["1234", "5678", "9999"]
         )
         selector.choose_key._refresh_state(self.interaction, {"values": ["5678"]})
         await selector.choose_key.callback(self.interaction)
@@ -227,11 +227,29 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
 
-    async def test_master_keys_cannot_be_managed(self):
-        self.keys.append(self.active._replace(master=True))
+    async def test_master_key_follows_the_normal_revocation_flow(self):
+        key = self.active._replace(master=True)
+        self.keys.append(key)
+        self.wom.revoke_api_key.return_value = key._replace(active=False)
         menu = await self.open_menu()
         self.assertTrue(menu.create.disabled)
+        self.assertFalse(menu.revoke.disabled)
+        self.assertEqual(
+            menu.summary().description,
+            api_key.KeyMenu(self.member.id, [self.active]).summary().description,
+        )
+        await menu.revoke.callback(self.interaction)
+        self.wom.revoke_api_key.assert_not_awaited()
+        prompt = self.interaction.response.edit_message.await_args.kwargs["view"]
+        await prompt.confirm.callback(self.interaction)
+        self.wom.revoke_api_key.assert_awaited_once_with(str(self.member.id), key.suffix)
+        self.assertEqual(self.revocation_log.await_args.args[2], [key._replace(active=False)])
+
+    async def test_duplicate_suffix_still_requires_help_for_master_keys(self):
+        self.keys.extend([self.active, self.active._replace(master=True)])
+        menu = await self.open_menu()
         self.assertTrue(menu.revoke.disabled)
+        self.assertIn("Ask a mod", menu.summary().description)
 
     async def test_revoke_only_selected_key(self):
         self.keys.extend([self.active, self.active._replace(suffix="5678")])
