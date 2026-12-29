@@ -74,25 +74,26 @@ class Support(commands.GroupCog, name="support"):
 
         user = payload.user
         discord_id = str(user.id)
-        had_role = False
-        role_status = "Unknown"
-        if isinstance(user, discord.Member):
-            had_role = any(role.id == Config.HOM_API_CONSUMER_ROLE for role in user.roles)
-            role_status = "Yes" if had_role else "No"
-
+        had_role = isinstance(user, discord.Member) and any(
+            role.id == Config.HOM_API_CONSUMER_ROLE for role in user.roles
+        )
+        description = (
+            f"{user.mention} has left the Discord server. "
+            "They had the API Consumer role when they left."
+        )
         embed = discord.Embed(
-            title="API Consumer Left the Server",
-            description=f"{user.mention} has left the Discord server.",
-            color=0xFEE75C,
+            title="API Consumer left the server",
+            description=description,
+            color=Constants.ORANGE,
         )
         embed.add_field(name="Username", value=user.name)
         embed.add_field(name="User ID", value=discord_id)
-        embed.add_field(name="API Consumer role", value=role_status)
 
+        projects = None
+        suffixes: t.List[str] = []
         developer = await self.bot.wom.developer_api_keys(discord_id)
         if developer is None:
             logging.warning("API key lookup failed for departing user %s", discord_id)
-            embed.title = "API Key Lookup Failed"
             embed.colour = discord.Colour(Constants.RED)
             embed.add_field(
                 name="Manual review required",
@@ -102,16 +103,21 @@ class Support(commands.GroupCog, name="support"):
         else:
             suffixes = [key.suffix for key in developer.keys if key.active]
             if not suffixes:
-                embed.add_field(name="Active API keys", value="0")
-                embed.set_footer(text="No action was required.")
+                embed.description = description + "\n\nThere were no active API keys to revoke."
             else:
-                target = format_developer(discord_id, developer.usernames or [user.name])
-                if await self.revoke_departure_keys(guild, discord_id, suffixes, target, embed):
-                    return
+                projects = await self.revoke_departure_keys(guild, discord_id, suffixes, embed)
 
-        if not had_role:
-            return
+        if had_role:
+            await self.log_consumer_departure(guild, discord_id, embed)
+        if projects is not None and developer is not None:
+            target = format_developer(discord_id, developer.usernames or [user.name])
+            failed = len(suffixes) - len(projects)
+            if not await send_revocation_log(guild, target, projects, failed, guild.me.name):
+                logging.warning("Could not log automatic API key revocations for %s", discord_id)
 
+    async def log_consumer_departure(
+        self, guild: discord.Guild, discord_id: str, embed: discord.Embed
+    ) -> None:
         log_channel = utils.get_channel(guild, Config.HOM_MOD_LOG_CHANNEL)
         if log_channel is None:
             logging.warning("Missing moderator log for departure %s: %s", discord_id, embed.title)
@@ -126,24 +132,22 @@ class Support(commands.GroupCog, name="support"):
         guild: discord.Guild,
         discord_id: str,
         suffixes: t.List[str],
-        target: str,
         embed: discord.Embed,
-    ) -> bool:
-        """Update the departure report and return whether a revocation was attempted."""
+    ) -> t.Optional[t.List[ApiKeyDetails]]:
+        """Return confirmed projects, or None when no revocation was attempted."""
         try:
             if not await has_left(guild, discord_id):
                 embed.set_footer(text="Member rejoined. No API keys were revoked.")
-                return False
+                return None
         except (discord.HTTPException, asyncio.TimeoutError):
             logging.warning("Could not verify membership for departing user %s", discord_id)
-            embed.title = "Membership Check Failed"
             embed.colour = discord.Colour(Constants.RED)
             embed.add_field(
                 name="Manual review required",
                 value="Could not verify membership. No keys were revoked. Check `/view-api-keys`.",
                 inline=False,
             )
-            return False
+            return None
 
         # WOM cannot distinguish active keys sharing a suffix for the same user.
         unique = [suffix for suffix, count in Counter(suffixes).items() if count == 1]
@@ -163,10 +167,8 @@ class Support(commands.GroupCog, name="support"):
             )
         if not unique:
             embed.set_footer(text="Ambiguous API key suffixes. Check /view-api-keys.")
-            return False
-        if not await send_revocation_log(guild, target, projects, failed, guild.me.name):
-            logging.warning("Could not log automatic API key revocations for %s", discord_id)
-        return True
+            return None
+        return projects
 
     @commands.Cog.listener()
     async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:

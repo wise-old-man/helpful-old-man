@@ -46,21 +46,24 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
     def cached_member(self, consumer=True):
         self.payload.user = Mock(spec=discord.Member, id=int(self.user_id))
         self.payload.user.name = "example"
+        self.payload.user.mention = f"<@{self.user_id}>"
         self.payload.user.roles = [Mock(id=Config.HOM_API_CONSUMER_ROLE)] if consumer else []
 
-    def report(self, title, role, color):
-        self.channel.send.assert_awaited_once()
-        embed = self.channel.send.await_args.kwargs["embed"]
-        self.assertEqual(embed.title, title)
+    def departure_report(self, messages=1, color=Constants.ORANGE):
+        self.assertEqual(self.channel.send.await_count, messages)
+        embed = self.channel.send.await_args_list[0].kwargs["embed"]
+        self.assertEqual(embed.title, "API Consumer left the server")
         self.assertEqual(embed.color.value, color)
-        fields = {field.name: field.value for field in embed.fields}
-        self.assertEqual(fields["Username"], "example")
-        self.assertEqual(fields["User ID"], self.user_id)
-        self.assertEqual(fields["API Consumer role"], role)
-        return fields
+        self.assertIn(
+            f"<@{self.user_id}> has left the Discord server. They had the API Consumer role when they left.",
+            embed.description,
+        )
+        self.assertEqual(embed.fields[0].value, "example")
+        self.assertEqual(embed.fields[1].value, self.user_id)
+        return embed
 
-    def revocation_report(self):
-        self.channel.send.assert_awaited_once()
+    def revocation_report(self, messages=1):
+        self.assertEqual(self.channel.send.await_count, messages)
         embed = self.channel.send.await_args.kwargs["embed"]
         self.assertIsNone(embed.title)
         self.assertEqual(embed.footer.text, "Mod: Helpful Old Man")
@@ -97,7 +100,17 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
     async def test_consumer_success(self):
         self.cached_member()
         await self.run_departure()
-        self.assertIn("**API Keys Revoked**", self.revocation_report())
+        notice = self.departure_report(messages=2)
+        self.assertNotIn("no active", notice.description)
+        self.assertIn("**API Keys Revoked**", self.revocation_report(messages=2))
+
+    async def test_consumer_failed_revocations(self):
+        self.cached_member()
+        self.wom.revoke_api_key.side_effect = [None, None]
+        with self.assertLogs(level="WARNING"):
+            await self.run_departure()
+        self.departure_report(messages=2)
+        self.assertIn("**API Key Revocation Failed**", self.revocation_report(messages=2))
 
     async def test_non_consumer_success(self):
         self.cached_member(False)
@@ -109,8 +122,9 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         self.wom.developer_api_keys.return_value = None
         with self.assertLogs(level="WARNING"):
             await self.run_departure()
-        fields = self.report("API Key Lookup Failed", "Yes", Constants.RED)
-        self.assertIn("/view-api-keys", fields["Manual review required"])
+        notice = self.departure_report(color=Constants.RED)
+        self.assertNotIn("no active", notice.description)
+        self.assertIn("/view-api-keys", notice.fields[-1].value)
 
     async def test_all_revocations_failed_without_role(self):
         self.cached_member(False)
@@ -144,8 +158,18 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         self.keys.clear()
         self.cached_member()
         await self.run_departure()
-        fields = self.report("API Consumer Left the Server", "Yes", 0xFEE75C)
-        self.assertEqual(fields["Active API keys"], "0")
+        self.assertIn(
+            "There were no active API keys to revoke.", self.departure_report().description
+        )
+
+    async def test_consumer_with_only_inactive_keys(self):
+        self.keys[:] = self.keys[-1:]
+        self.cached_member()
+        await self.run_departure()
+        self.wom.revoke_api_key.assert_not_awaited()
+        self.assertIn(
+            "There were no active API keys to revoke.", self.departure_report().description
+        )
 
     async def test_rejoined(self):
         self.guild.fetch_member.side_effect = None
@@ -158,7 +182,7 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         self.guild.fetch_member.side_effect = None
         await self.run_departure()
         self.wom.revoke_api_key.assert_not_awaited()
-        self.report("API Consumer Left the Server", "Yes", 0xFEE75C)
+        self.departure_report()
         self.assertIn("rejoined", self.channel.send.await_args.kwargs["embed"].footer.text)
 
     async def test_unknown_guild_does_not_confirm_absence(self):
@@ -174,7 +198,10 @@ class MemberDeparture(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(level="WARNING"):
             await self.run_departure()
         self.wom.revoke_api_key.assert_not_awaited()
-        self.report("Membership Check Failed", "Yes", Constants.RED)
+        self.assertIn(
+            "Could not verify membership",
+            self.departure_report(color=Constants.RED).fields[-1].value,
+        )
 
     async def test_ambiguous_suffix_and_partial_failure(self):
         self.keys.extend([self.keys[0], ApiKeyDetails("Other", "5678", True, None)])
