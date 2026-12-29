@@ -132,8 +132,8 @@ creation date and last four characters. If you have multiple active keys,
 choose **Revoke API Key**, then select the project and suffix.
 Full keys are delivered only by DM and cannot be retrieved from the list.
 
-- **Create API Key** is available whenever you have no active keys, including
-  after a moderator revokes your last key. Enter a project name (up to 100 characters)
+- **Create API Key** is available when you have fewer than five active keys.
+  Revoked keys do not count. Enter a project name (up to 100 characters)
   and description (up to 1,000 characters). HOM keeps a draft in memory for 15 minutes
   after submission and clears it on successful delivery. The description goes
   to the moderator log. WOM stores the project name.
@@ -144,7 +144,7 @@ Full keys are delivered only by DM and cannot be retrieved from the list.
 
 HOM checks DM availability and refreshes the member's keys before making
 changes. It prevents overlapping self-service requests per member within
-one bot process. WOM does not enforce a one-key limit across processes.
+one bot process. WOM does not enforce the five-key limit across processes.
 Successful delivery grants the API Consumer role. Revoking a key leaves the
 role in place. Leaving the server triggers the normal departure checks.
 

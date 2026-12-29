@@ -18,6 +18,7 @@ from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
 Interaction = discord.Interaction[commands.Bot]
+MAX_ACTIVE_KEYS = 5
 _busy: t.Set[int] = set()
 _drafts: t.Dict[int, t.Tuple[str, str, asyncio.TimerHandle]] = {}
 
@@ -132,7 +133,7 @@ class KeyMenu(KeyHelp):
         # Discord allows up to 25 options. Check suffix uniqueness across the whole account.
         self.active = active[start : start + 25]
         self.options = {k.suffix: k for k in self.active if manageable(k, active)}
-        self.create.disabled = bool(active)
+        self.create.disabled = len(active) >= MAX_ACTIVE_KEYS
         self.revoke.disabled = not self.options
         # Discord adds inherited buttons first. Place support after the key actions.
         self.remove_item(self.help_ticket)
@@ -319,9 +320,10 @@ async def change_key(
     if developer is None:
         return await notice("Could not load your keys. No changes made. Please try again.")
     if selected is None:
-        if any(k.active for k in developer.keys):
+        if sum(k.active for k in developer.keys) >= MAX_ACTIVE_KEYS:
             return await notice(
-                "You already have an active key. Reopen Developer API Key to manage it."
+                f"You have reached the limit of {MAX_ACTIVE_KEYS} active keys. "
+                "Open a support ticket if you need another key."
             )
         details, warnings = await issue_api_key(
             interaction, member, project, dm, self_service=True, description=description
