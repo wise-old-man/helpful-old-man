@@ -52,10 +52,9 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         modal.description._value = description
         await modal.on_submit(self.interaction)
 
-    async def confirm(self, regenerate=False):
+    async def confirm(self):
         menu = api_key.KeyMenu(self.member.id, [self.active])
-        button = menu.regenerate if regenerate else menu.revoke
-        await button.callback(self.interaction)
+        await menu.revoke.callback(self.interaction)
         self.wom.revoke_api_key.assert_not_awaited()
         prompt = self.interaction.response.edit_message.await_args.kwargs["view"]
         await prompt.confirm.callback(self.interaction)
@@ -72,7 +71,11 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
     async def test_create_after_revocation_sends_only_dm_and_grants_role(self):
         self.keys.append(self.revoked)
         menu = await self.open_menu()
-        self.assertIn(menu.create, menu.children)
+        text = self.interaction.edit_original_response.await_args.kwargs["embed"].description
+        self.assertIn("You have no active keys", text)
+        self.assertNotIn(self.revoked.suffix, text)
+        self.assertFalse(menu.create.disabled)
+        self.assertTrue(menu.revoke.disabled)
         await menu.create.callback(self.interaction)
         modal = self.interaction.response.send_modal.await_args.args[0]
         self.assertEqual((modal.project.max_length, modal.description.max_length), (25, 100))
@@ -85,30 +88,100 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.member.id, api_key._drafts)
         self.assert_private()
 
-    async def test_navigation_and_additional_key_ticket(self):
-        self.keys.extend([self.revoked, self.active, self.active._replace(suffix="5678")])
+    async def test_four_buttons_and_active_key_states(self):
+        for keys in ([], [self.active], [self.active, self.active._replace(suffix="5678")]):
+            with self.subTest(count=len(keys)):
+                menu = api_key.KeyMenu(self.member.id, keys)
+                buttons = [b for row in menu.to_components() for b in row["components"]]
+                self.assertEqual(
+                    [b["label"] for b in buttons],
+                    ["Create", "Revoke", "Open Support Ticket", "Cancel"],
+                )
+                self.assertEqual(
+                    [b["disabled"] for b in buttons], [bool(keys), not keys, False, False]
+                )
+                self.assertEqual(menu.create.style, discord.ButtonStyle.success)
+                self.assertEqual(menu.revoke.style, discord.ButtonStyle.danger)
+
+    async def test_menu_only_shows_active_keys(self):
+        self.keys.extend(
+            [
+                self.revoked._replace(suffix="0001"),
+                self.active,
+                self.revoked._replace(suffix="0002"),
+                self.active._replace(suffix="5678"),
+                self.revoked._replace(suffix="0003"),
+                self.revoked._replace(suffix="0004"),
+            ]
+        )
         menu = await self.open_menu()
-        self.assertNotIn(menu.create, menu.children)
-        self.assertIn(menu.regenerate, menu.children)
-        self.assertEqual(menu.key, self.active)
+        text = self.interaction.edit_original_response.await_args.kwargs["embed"].description
+        self.assertEqual(
+            [line.split("…")[1][:4] for line in text.splitlines() if "…" in line],
+            ["1234", "5678"],
+        )
+        self.assertNotIn("Revoked", text)
+        self.assertTrue(menu.create.disabled)
+
+    async def test_choose_active_key_by_suffix_before_confirmation(self):
+        other = self.active._replace(suffix="5678")
+        self.keys.extend(
+            [self.active, self.revoked, other, self.active._replace(master=True, suffix="9999")]
+        )
+        menu = await self.open_menu()
+        await menu.revoke.callback(self.interaction)
+        selector = self.interaction.response.edit_message.await_args.kwargs["view"]
+        self.assertEqual(
+            [option.value for option in selector.choose_key.options], ["1234", "5678"]
+        )
+        selector.choose_key._refresh_state(self.interaction, {"values": ["5678"]})
+        await selector.choose_key.callback(self.interaction)
+        self.wom.revoke_api_key.assert_not_awaited()
+        confirmation = self.interaction.response.edit_message.await_args.kwargs["view"]
+        self.assertEqual(confirmation.key, other)
+        await confirmation.confirm.callback(self.interaction)
+        self.wom.revoke_api_key.assert_awaited_once_with(str(self.member.id), "5678")
+
+    async def test_overflow_is_shown_privately_without_navigation(self):
+        self.keys.extend(
+            self.active._replace(suffix=f"{i:04}", application="a" * 100) for i in range(26)
+        )
+        self.interaction.followup.send = AsyncMock()
+        menu = await self.open_menu()
+        self.assertEqual(len(menu.options), 25)
+        extra = self.interaction.followup.send.await_args.kwargs
+        self.assertTrue(extra["ephemeral"])
+        self.assertIn("…0025", extra["embed"].description)
+        self.assertLessEqual(
+            len(self.interaction.edit_original_response.await_args.kwargs["embed"].description),
+            4096,
+        )
+
+    async def test_expired_ticket_click_can_be_retried_without_duplicate_tickets(self):
         with patch("hom.utils.create_ticket_for_user") as ticket:
-            await menu.create_another.callback(self.interaction)
-            self.assertIn("additional project", ticket.await_args.args[1])
-        menu = await self.open_menu()
-        self.interaction.response.is_done.return_value = False
-        await menu.next_key.callback(self.interaction)
-        next_menu = self.interaction.response.edit_message.await_args.kwargs["view"]
-        self.assertEqual(next_menu.key.suffix, "5678")
-        await next_menu.next_key.callback(self.interaction)
-        history = self.interaction.response.edit_message.await_args.kwargs["view"]
-        self.assertNotIn(history.revoke, history.children)
-        self.assertNotIn(history.create, history.children)
+            menu = api_key.KeyMenu(self.member.id, [self.active])
+            button = menu.help_ticket
+            self.interaction.response.defer.side_effect = [
+                discord.NotFound(
+                    Mock(status=404), {"code": 10062, "message": "Unknown interaction"}
+                ),
+                None,
+                None,
+            ]
+            await button.callback(self.interaction)
+            ticket.assert_not_awaited()
+            self.assertTrue(await menu.interaction_check(self.interaction))
+            await button.callback(self.interaction)
+            self.assertTrue(menu.is_finished())
+            await button.callback(self.interaction)
+            ticket.assert_awaited_once()
+            self.wom.create_api_key.assert_not_awaited()
 
     async def test_no_changes_on_unavailable_lookup(self):
         self.wom.developer_api_keys.return_value = None
         self.assertIs(type(await self.open_menu()), api_key.KeyHelp)
         await self.submit()
-        await self.confirm(True)
+        await self.confirm()
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
 
@@ -119,7 +192,6 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(api_key.ApiKeyModal(999).project.default)
         self.keys.append(self.active)
         await self.confirm()
-        await self.confirm(True)
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
         self.assertIn(
@@ -143,15 +215,15 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
             [self.active._replace(master=True)],
         ):
             self.keys[:] = keys
-            await self.confirm(True)
+            await self.confirm()
         self.wom.create_api_key.assert_not_awaited()
         self.wom.revoke_api_key.assert_not_awaited()
 
     async def test_master_keys_cannot_be_managed(self):
         self.keys.append(self.active._replace(master=True))
         menu = await self.open_menu()
-        for button in (menu.revoke, menu.regenerate, menu.create):
-            self.assertNotIn(button, menu.children)
+        self.assertTrue(menu.create.disabled)
+        self.assertTrue(menu.revoke.disabled)
 
     async def test_revoke_only_selected_key(self):
         self.keys.extend([self.active, self.active._replace(suffix="5678")])
@@ -160,31 +232,23 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.wom.create_api_key.assert_not_awaited()
         self.assertEqual(self.revocation_log.await_args.args[2], [self.revoked])
 
-    async def test_regeneration_preserves_project_and_does_not_repeat_role(self):
-        self.keys.append(self.active)
-        self.member.roles = [self.member.guild.get_role.return_value]
-        await self.confirm(True)
-        self.wom.revoke_api_key.assert_awaited_once_with(str(self.member.id), "1234")
-        self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", "Tracker")
-        self.member.add_roles.assert_not_awaited()
-        self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
-        self.assert_private()
-
-    async def test_uncertain_revocation_never_creates_replacement(self):
+    async def test_uncertain_revocation_does_not_issue_a_key(self):
         self.keys.append(self.active)
         self.wom.revoke_api_key.return_value = None
-        await self.confirm(True)
+        await self.confirm()
         self.wom.create_api_key.assert_not_awaited()
         self.assertEqual(self.revocation_log.await_args.args[3], 1)
+        self.assertIn("Could not confirm revocation", self.dm.edit.await_args.kwargs["content"])
 
-    async def test_failed_replacement_reports_revocation(self):
-        self.keys.append(self.active)
+    async def test_unconfirmed_creation_is_not_retried(self):
         self.wom.create_api_key.return_value = None
-        await self.confirm(True)
-        result = self.interaction.edit_original_response.await_args.kwargs["content"]
-        self.assertIn("was revoked", result)
-        self.assertIn("Could not confirm", result)
+        await self.submit()
         self.wom.create_api_key.assert_awaited_once()
+        self.wom.revoke_api_key.assert_not_awaited()
+        self.assertIn(
+            "Could not confirm",
+            self.interaction.edit_original_response.await_args.kwargs["content"],
+        )
 
     async def test_failed_delivery_is_logged_without_secret(self):
         self.dm.edit.side_effect = discord.Forbidden(Mock(status=403), "closed")
@@ -226,7 +290,7 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
         self.assert_private()
 
-    async def test_regenerate_uses_developer_endpoints(self):
+    async def test_revoke_uses_developer_endpoints(self):
         session = Mock()
         self.interaction.client.wom = WomClient(session)
         member_id = str(self.member.id)
@@ -248,21 +312,16 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
 
         respond(session.get, 200, [row])
         respond(session.delete, 200, dict(row, active=False))
-        respond(session.post, 201, {"key": self.secret, "details": dict(row, keySuffix="abcd")})
         await Support().api_key.callback(self.interaction)
         menu = self.interaction.edit_original_response.await_args.kwargs["view"]
-        await menu.regenerate.callback(self.interaction)
+        await menu.revoke.callback(self.interaction)
         confirmation = self.interaction.response.edit_message.await_args.kwargs["view"]
         await confirmation.confirm.callback(self.interaction)
         self.assertEqual(
             [(name, args[0]) for name, args, _ in session.method_calls],
-            [("get", path), ("get", path), ("delete", path + "/1234"), ("post", path)],
+            [("get", path), ("get", path), ("delete", path + "/1234")],
         )
-        payload = session.post.call_args.kwargs["json"]
-        self.assertEqual(payload["discordUsername"], self.member.name)
-        self.assertEqual(payload["application"], "Tracker")
-        self.assertIn(self.secret, self.dm.edit.await_args.kwargs["content"])
-        self.assert_private()
+        session.post.assert_not_called()
 
     async def test_cancel_leaves_key_unchanged(self):
         self.keys.append(self.active)

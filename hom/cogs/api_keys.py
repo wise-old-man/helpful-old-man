@@ -131,7 +131,10 @@ async def issue_api_key(
             allowed_mentions=discord.AllowedMentions.none(),
         )
     except discord.HTTPException:
-        warnings.append("Key created but DM delivery failed. Revoke the key before retrying.")
+        warnings.append(
+            f"Key …{details.suffix} was created but DM delivery failed. "
+            "Revoke that key before retrying."
+        )
         message += "\nDM delivery failed."
         delivered = False
     else:

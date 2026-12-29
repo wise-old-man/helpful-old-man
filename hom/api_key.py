@@ -58,8 +58,15 @@ async def start_api_key_request(interaction: Interaction) -> None:
         )
         return
 
-    keys = sorted(developer.keys, key=lambda k: not k.active)
-    await KeyMenu(interaction.user.id, keys).show(interaction)
+    # WOM returns newest first. Send overflow immediately, without navigation buttons.
+    active = [key for key in developer.keys if key.active]
+    for start in range(0, max(1, len(active)), 25):
+        menu = KeyMenu(interaction.user.id, active, start)
+        embed = menu.summary()
+        if start == 0:
+            await interaction.edit_original_response(embed=embed, view=menu)
+        else:
+            await interaction.followup.send(embed=embed, view=menu, ephemeral=True)
 
 
 class KeyHelp(discord.ui.View):
@@ -77,17 +84,24 @@ class KeyHelp(discord.ui.View):
             return False
         return True
 
-    @discord.ui.button(label="Get Help", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Open Support Ticket", style=discord.ButtonStyle.secondary, row=0)
     async def help_ticket(
         self, interaction: Interaction, button: discord.ui.Button["KeyHelp"]
     ) -> None:
-        await self.open_ticket(
-            interaction, "Please tell us your project's name and what you need help with."
-        )
+        instructions = "Please tell us your project's name and what you need help with."
+        # Keep the private menu available for another click if Discord rejects this one.
+        try:
+            await interaction.response.defer()
+        except discord.NotFound as error:
+            if error.code != 10062:
+                raise
+            return
 
-    async def open_ticket(self, interaction: Interaction, instructions: str) -> None:
+        # Two clicks can both pass interaction_check while the first is being acknowledged.
+        if self.is_finished():
+            return
         self.stop()
-        await interaction.response.edit_message(
+        await interaction.edit_original_response(
             content="Opening your support ticket…", embed=None, view=None
         )
         await utils.create_ticket_for_user(
@@ -97,7 +111,7 @@ class KeyHelp(discord.ui.View):
         )
         await interaction.delete_original_response()
 
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, row=2)
     async def cancel(self, interaction: Interaction, _: discord.ui.Button["KeyHelp"]) -> None:
         self.stop()
         await interaction.response.edit_message(
@@ -106,101 +120,92 @@ class KeyHelp(discord.ui.View):
 
 
 class KeyMenu(KeyHelp):
-    def __init__(self, owner: int, keys: t.List[ApiKeyDetails], index: int = 0) -> None:
+    def __init__(self, owner: int, active: t.List[ApiKeyDetails], start: int = 0) -> None:
         super().__init__(owner)
-        self.keys = keys
-        self.index = index
-        self.key = keys[index] if keys else None
-        if any(k.active for k in keys):
-            self.remove_item(self.create)
+        # Discord allows up to 25 options. Check suffix uniqueness across the whole account.
+        self.active = active[start : start + 25]
+        self.options = {k.suffix: k for k in self.active if manageable(k, active)}
+        self.create.disabled = bool(active)
+        self.revoke.disabled = not self.options
+        # Discord adds inherited buttons first. Place support after the key actions.
+        self.remove_item(self.help_ticket)
+        self.add_item(self.help_ticket)
+
+    def summary(self) -> discord.Embed:
+        sections = ["Full keys are only sent by DM. Leaving this server revokes your keys."]
+        if self.active:
+            lines = ["**Active**"]
+            for key in self.active:
+                line = self.project_line(key)
+                if key.suffix not in self.options:
+                    line += " · Ask a mod"
+                lines.append(line)
+            sections.append("\n".join(lines))
         else:
-            self.remove_item(self.create_another)
-        if self.key is None or not manageable(self.key, keys):
-            self.remove_item(self.regenerate)
-            self.remove_item(self.revoke)
-        if len(keys) < 2:
-            self.remove_item(self.previous)
-            self.remove_item(self.next_key)
-        self.previous.disabled = index == 0
-        self.next_key.disabled = index >= len(keys) - 1
+            sections.append("You have no active keys. Choose **Create** to register a project.")
+        return discord.Embed(title="Your API keys", description="\n\n".join(sections))
 
-    async def show(self, interaction: Interaction) -> None:
-        text = "Full keys are only sent by DM. Leaving this server revokes your keys."
-        if self.key:
-            status = "Active" if self.key.active else "Revoked"
-            text += f"\n\n**{status}** · {self.index + 1} of {len(self.keys)}\n{format_project(self.key)}"
-            if self.key.active and not manageable(self.key, self.keys):
-                text += "\nThis key needs moderator assistance. Open a ticket for help."
-        if not any(k.active for k in self.keys):
-            text += "\n\nYou have no active keys. Choose **Create Key** to register a project."
-        embed = discord.Embed(title="Your API keys", description=text)
-        if interaction.response.is_done():
-            await interaction.edit_original_response(embed=embed, view=self)
-        else:
-            await interaction.response.edit_message(embed=embed, view=self)
+    @staticmethod
+    def project_line(key: ApiKeyDetails) -> str:
+        # Leave room for 25 active keys in one Discord embed.
+        if len(key.application) > 64:
+            key = key._replace(application=key.application[:63] + "…")
+        return format_project(key)
 
-    @discord.ui.button(label="Previous", row=2)
-    async def previous(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        self.stop()
-        await KeyMenu(self.owner, self.keys, self.index - 1).show(interaction)
-
-    @discord.ui.button(label="Next", row=2)
-    async def next_key(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        self.stop()
-        await KeyMenu(self.owner, self.keys, self.index + 1).show(interaction)
-
-    @discord.ui.button(label="Create Key", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="Create", style=discord.ButtonStyle.success, row=0)
     async def create(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
         await interaction.response.send_modal(ApiKeyModal(self.owner))
 
-    @discord.ui.button(label="Create Another", style=discord.ButtonStyle.success, row=0)
-    async def create_another(
-        self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]
-    ) -> None:
-        await self.open_ticket(
-            interaction,
-            "Please describe your additional project and why you need more than one API key.",
-        )
-
-    @discord.ui.button(label="Regenerate", style=discord.ButtonStyle.primary, row=0)
-    async def regenerate(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        await self.prompt(interaction, regenerate=True)
-
     @discord.ui.button(label="Revoke", style=discord.ButtonStyle.danger, row=0)
     async def revoke(self, interaction: Interaction, _: discord.ui.Button["KeyMenu"]) -> None:
-        await self.prompt(interaction, regenerate=False)
-
-    async def prompt(self, interaction: Interaction, *, regenerate: bool) -> None:
-        assert self.key
+        if not self.options:
+            return
+        if len(self.active) == 1:
+            await KeyConfirmation.show(interaction, self.active[0])
+        else:
+            await interaction.response.edit_message(view=KeySelection(self.owner, self.options))
         self.stop()
-        warning = "This permanently revokes the selected key."
-        if regenerate:
-            warning += " HOM will then create a replacement and DM it to you. If that fails, the old key stays revoked."
-        await interaction.response.edit_message(
-            content=f"{format_project(self.key)}\n{warning} Confirm within 60 seconds.",
-            embed=None,
-            view=KeyConfirmation(self.owner, self.key, regenerate),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+
+
+class KeySelection(KeyHelp):
+    def __init__(self, owner: int, options: t.Dict[str, ApiKeyDetails]) -> None:
+        super().__init__(owner)
+        self.remove_item(self.help_ticket)
+        self.options = options
+        for key in options.values():
+            name = " ".join(key.application.splitlines())
+            self.choose_key.add_option(label=f"{name[:90]} (…{key.suffix})", value=key.suffix)
+
+    @discord.ui.select(cls=discord.ui.Select, placeholder="Choose a key to revoke", row=1)
+    async def choose_key(
+        self, interaction: Interaction, select: discord.ui.Select["KeySelection"]
+    ) -> None:
+        await KeyConfirmation.show(interaction, self.options[select.values[0]])
+        self.stop()
 
 
 class KeyConfirmation(KeyHelp):
-    def __init__(self, owner: int, key: ApiKeyDetails, regenerate: bool) -> None:
+    def __init__(self, owner: int, key: ApiKeyDetails) -> None:
         super().__init__(owner, timeout=60)
         self.remove_item(self.help_ticket)
         self.key = key
-        self.regenerate = regenerate
-        self.confirm.label = "Confirm Regeneration" if regenerate else "Confirm Revocation"
 
-    @discord.ui.button(label="Confirm", style=discord.ButtonStyle.danger, row=1)
+    @classmethod
+    async def show(cls, interaction: Interaction, key: ApiKeyDetails) -> None:
+        await interaction.response.edit_message(
+            content=f"{format_project(key)}\nThis permanently revokes the selected key. Confirm within 60 seconds.",
+            embed=None,
+            view=cls(interaction.user.id, key),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @discord.ui.button(label="Confirm Revocation", style=discord.ButtonStyle.danger, row=2)
     async def confirm(
         self, interaction: Interaction, _: discord.ui.Button["KeyConfirmation"]
     ) -> None:
         self.stop()
         await interaction.response.defer()
-        await apply_request(
-            interaction, self.key.application, selected=self.key, regenerate=self.regenerate
-        )
+        await apply_request(interaction, self.key.application, selected=self.key)
 
 
 class ApiKeyModal(discord.ui.Modal, title="Request an API key"):
@@ -245,7 +250,6 @@ async def apply_request(
     *,
     description: t.Optional[str] = None,
     selected: t.Optional[ApiKeyDetails] = None,
-    regenerate: bool = False,
 ) -> None:
     member = interaction.user
     if not isinstance(member, discord.Member) or member.bot or member.id in _busy:
@@ -260,9 +264,7 @@ async def apply_request(
         dm = await open_dm(interaction, member)
         if dm is None:
             return
-        result = await change_key(
-            interaction, member, dm, project, description, selected, regenerate
-        )
+        result = await change_key(interaction, member, dm, project, description, selected)
         await interaction.edit_original_response(content=result, embed=None, view=None)
     finally:
         _busy.discard(member.id)
@@ -291,7 +293,6 @@ async def change_key(
     project: str,
     description: t.Optional[str],
     selected: t.Optional[ApiKeyDetails],
-    regenerate: bool,
 ) -> str:
     wom = t.cast(Bot, interaction.client).wom
     discord_id = str(member.id)
@@ -310,36 +311,31 @@ async def change_key(
             return await notice(
                 "You already have an active key. Reopen Developer API Key to manage it."
             )
-    elif not manageable(selected, developer.keys):
+        details, warnings = await issue_api_key(
+            interaction, member, project, dm, self_service=True, description=description
+        )
+        if details is None:
+            return " ".join(warnings)
+        clear_draft(member.id)
+        return " ".join([f"Key ending in …{details.suffix} was sent by DM.", *warnings])
+
+    if not manageable(selected, developer.keys):
         return await notice("That key is unavailable or ambiguous. Reopen Developer API Key.")
 
-    warnings: t.List[str] = []
-    messages: t.List[str] = []
-    if selected:
-        revoked = await wom.revoke_api_key(discord_id, selected.suffix)
-        logged = await send_revocation_log(
-            member.guild,
-            format_developer(discord_id, [member.name]),
-            [revoked] if revoked else [],
-            int(revoked is None),
-            f"{member.name} (self)",
-        )
-        if not logged:
-            warnings.append("Could not write to the moderator log.")
-        if revoked is None:
-            return await notice(
-                " ".join(["Revocation unconfirmed. Check your keys before retrying.", *warnings])
-            )
-        messages.append(f"Key ending in …{selected.suffix} was revoked.")
-        if not regenerate:
-            return await notice(" ".join(messages + warnings))
-
-    details, issues = await issue_api_key(
-        interaction, member, project, dm, self_service=True, description=description
+    revoked = await wom.revoke_api_key(discord_id, selected.suffix)
+    logged = await send_revocation_log(
+        member.guild,
+        format_developer(discord_id, [member.name]),
+        [revoked] if revoked else [],
+        int(revoked is None),
+        f"{member.name} (self)",
     )
-    if details:
-        clear_draft(member.id)
-        messages.append(f"Key ending in …{details.suffix} was sent by DM.")
+    if revoked is None:
+        result = (
+            f"Could not confirm revocation of …{selected.suffix}. Check your keys before retrying."
+        )
     else:
-        issues.append("Please contact a moderator if you need help.")
-    return " ".join(messages + warnings + issues)
+        result = f"Key ending in …{selected.suffix} was revoked."
+    if not logged:
+        result += " Could not write to the moderator log."
+    return await notice(result)
