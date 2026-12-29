@@ -155,6 +155,17 @@ key, posts the confirmed count in the channel and lists the revoked projects
 in the moderator log.
 Keys created after the lookup and the API Consumer role are left alone.
 
+## Automatic API key revocation
+
+When a member leaves the server with the configured moderator role, HOM looks up
+their keys by Discord ID even if the member was uncached or lacked the API Consumer
+role. Once Discord confirms the member is absent, HOM automatically revokes all
+linked active keys, including master keys. This also applies to kicks and bans.
+
+The moderator log reports the confirmed count and flags failed checks, ambiguous
+suffixes and unconfirmed revocations for manual review with `/view-api-keys`.
+Open tickets still receive a departure notice and stay open.
+
 ## Revoke keys for server leavers
 
 Moderators can run `/revoke-server-leavers discord_ids:<file.csv>` to preview
