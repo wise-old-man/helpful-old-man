@@ -162,8 +162,10 @@ their keys by Discord ID even if the member was uncached or lacked the API Consu
 role. Once Discord confirms the member is absent, HOM automatically revokes all
 linked active keys, including master keys. This also applies to kicks and bans.
 
-The moderator log reports the confirmed count and flags failed checks, ambiguous
-suffixes and unconfirmed revocations for manual review with `/view-api-keys`.
+HOM posts to the moderator log only when it attempts a revocation or knows the
+departing member had the API Consumer role. Reports include the role status
+(unknown for uncached users) and confirmed revocation counts when applicable.
+Failed checks without a known role or revocation attempt stay in the bot logs.
 Open tickets still receive a departure notice and stay open.
 
 ## Revoke keys for server leavers

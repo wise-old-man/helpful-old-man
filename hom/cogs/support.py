@@ -71,59 +71,97 @@ class Support(commands.GroupCog, name="support"):
 
         user = payload.user
         discord_id = str(user.id)
-        developer = await self.bot.wom.developer_api_keys(discord_id)
-        had_role = isinstance(user, discord.Member) and any(
-            role.id == Config.HOM_API_CONSUMER_ROLE for role in user.roles
-        )
-        if developer is None:
-            result = "API key lookup failed. No keys were revoked. Check /view-api-keys."
-            logging.warning("API key lookup failed for departing user %s", discord_id)
-        else:
-            active = [key for key in developer.keys if key.active]
-            if not active and not had_role:
-                return
-            if not active:
-                result = "No active API keys found."
-            else:
-                result = await self.revoke_departure_keys(
-                    guild, discord_id, [key.suffix for key in active]
-                )
+        had_role = False
+        role_status = "Unknown"
+        if isinstance(user, discord.Member):
+            had_role = any(role.id == Config.HOM_API_CONSUMER_ROLE for role in user.roles)
+            role_status = "Yes" if had_role else "No"
 
-        log_channel = utils.get_channel(guild, Config.HOM_MOD_LOG_CHANNEL)
-        if log_channel is None:
-            logging.warning("Missing moderator log for departure %s: %s", discord_id, result)
-            return
         embed = discord.Embed(
-            title="API Consumer left the server" if had_role else "Member left the server",
-            description=f"{user.mention} has left the Discord server. {result}",
-            color=Constants.ORANGE,
+            title="API Consumer Left the Server",
+            description=f"{user.mention} has left the Discord server.",
+            color=0xFEE75C,
         )
         embed.add_field(name="Username", value=user.name)
         embed.add_field(name="User ID", value=discord_id)
+        embed.add_field(name="API Consumer role", value=role_status)
+
+        developer = await self.bot.wom.developer_api_keys(discord_id)
+        attempted = False
+        if developer is None:
+            logging.warning("API key lookup failed for departing user %s", discord_id)
+            embed.title = "API Key Lookup Failed"
+            embed.colour = discord.Colour(Constants.RED)
+            embed.add_field(
+                name="Manual review required",
+                value="Unable to retrieve API keys. Check `/view-api-keys`.",
+                inline=False,
+            )
+        else:
+            suffixes = [key.suffix for key in developer.keys if key.active]
+            if not suffixes:
+                embed.add_field(name="Active API keys", value="0")
+                embed.set_footer(text="No action was required.")
+            else:
+                attempted = await self.revoke_departure_keys(guild, discord_id, suffixes, embed)
+
+        if not attempted and not had_role:
+            return
+
+        log_channel = utils.get_channel(guild, Config.HOM_MOD_LOG_CHANNEL)
+        if log_channel is None:
+            logging.warning("Missing moderator log for departure %s: %s", discord_id, embed.title)
+            return
         try:
             await log_channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
-            logging.exception("Could not log departure %s: %s", discord_id, result)
+            logging.exception("Could not log departure %s: %s", discord_id, embed.title)
 
     async def revoke_departure_keys(
-        self, guild: discord.Guild, discord_id: str, suffixes: t.List[str]
-    ) -> str:
+        self, guild: discord.Guild, discord_id: str, suffixes: t.List[str], embed: discord.Embed
+    ) -> bool:
+        """Update the departure report and return whether a revocation was attempted."""
         try:
             if not await has_left(guild, discord_id):
-                return "Member rejoined. No API keys were revoked."
+                embed.set_footer(text="Member rejoined. No API keys were revoked.")
+                return False
         except (discord.HTTPException, asyncio.TimeoutError):
-            return "Could not verify membership. No keys were revoked. Check /view-api-keys."
+            logging.warning("Could not verify membership for departing user %s", discord_id)
+            embed.title = "Membership Check Failed"
+            embed.colour = discord.Colour(Constants.RED)
+            embed.add_field(
+                name="Manual review required",
+                value="Could not verify membership. No keys were revoked. Check `/view-api-keys`.",
+                inline=False,
+            )
+            return False
 
-        confirmed = 0
         # WOM cannot distinguish active keys sharing a suffix for the same user.
-        for suffix, count in Counter(suffixes).items():
-            if count == 1 and await self.bot.wom.revoke_api_key(discord_id, suffix) is not None:
+        unique = [suffix for suffix, count in Counter(suffixes).items() if count == 1]
+        confirmed = 0
+        for suffix in unique:
+            if await self.bot.wom.revoke_api_key(discord_id, suffix) is not None:
                 confirmed += 1
 
-        result = f"Confirmed {confirmed} of {len(suffixes)} active API key revocations."
-        if confirmed != len(suffixes):
-            result += " Some keys were ambiguous or unconfirmed. Check /view-api-keys."
-        return result
+        embed.add_field(name="API keys revoked", value=f"{confirmed}/{len(suffixes)}")
+        if confirmed == len(suffixes):
+            embed.title = "API Keys Automatically Revoked"
+            embed.colour = discord.Colour(Constants.ORANGE)
+        else:
+            logging.warning(
+                "Confirmed %s of %s revocations for departing user %s",
+                confirmed,
+                len(suffixes),
+                discord_id,
+            )
+            embed.title = "API Key Revocation Failed"
+            embed.colour = discord.Colour(Constants.RED)
+            embed.add_field(
+                name="Manual review required",
+                value="Some keys were ambiguous or unconfirmed. Use `/view-api-keys` to investigate.",
+                inline=False,
+            )
+        return bool(unique)
 
     @commands.Cog.listener()
     async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent) -> None:
