@@ -216,7 +216,7 @@ class Support(commands.GroupCog, name="support"):
 
         embed = utils.build_support_embed(interaction.guild)
         message = await channel.send(embed=embed, view=views.Support())
-        await interaction.followup.send(f"Done! {message.jump_url}", ephemeral=True)
+        await utils.send_support_notice(interaction, f"Done! {message.jump_url}")
 
     @app_commands.guild_only()  # type: ignore
     @app_commands.command(name="reassign", description="[Mod 🔒]: Reassign a help channel.")
@@ -243,7 +243,7 @@ class Support(commands.GroupCog, name="support"):
             category_match = not category_match
 
         if not category_match:
-            await interaction.followup.send(f"{Constants.DENIED} {message}", ephemeral=True)
+            await utils.send_support_notice(interaction, f"{Constants.DENIED} {message}")
 
         return category_match
 
@@ -253,8 +253,8 @@ class Support(commands.GroupCog, name="support"):
         assert isinstance(interaction.channel, discord.TextChannel)
 
         if not (user := await utils.get_user_by_original_message(interaction.channel)):
-            await interaction.followup.send(
-                f"{Constants.DENIED} Could not determine ticket owner.", ephemeral=True
+            await utils.send_support_notice(
+                interaction, f"{Constants.DENIED} Could not determine ticket owner."
             )
 
         return user
@@ -288,7 +288,7 @@ class Support(commands.GroupCog, name="support"):
             return None
 
         assert isinstance(message.channel, discord.TextChannel)
-        await interaction.followup.send(f"Pinging user to check the channel.", ephemeral=True)
+        await utils.send_support_notice(interaction, "Pinging user to check the channel.")
         await message.channel.send(
             (
                 f"Hey {og_user.mention}, just checking to see if you still need assistance.\n\n"
@@ -323,7 +323,9 @@ class Support(commands.GroupCog, name="support"):
 
         channel = utils.get_channel(interaction.guild, Config.HOM_SUPPORT_CHANNEL)
         if not channel:
-            await interaction.followup.send("Couldn't find support channel, this is a bug.")
+            await utils.send_support_notice(
+                interaction, "Couldn't find support channel, this is a bug."
+            )
             return None
 
         await message.reply(
@@ -331,9 +333,9 @@ class Support(commands.GroupCog, name="support"):
             f"check out {channel.mention}."
         )
 
-        await interaction.followup.send(
+        await utils.send_support_notice(
+            interaction,
             f"{message.author.mention} has been redirected to {channel.mention}.",
-            ephemeral=True,
         )
 
 
