@@ -12,6 +12,7 @@ from discord.ext import commands
 from hom import utils
 from hom.bot import Bot
 from hom.cogs import views
+from hom.cogs.api_keys import API_KEY_REVOCATION_WARNING
 from hom.cogs.api_keys import format_developer
 from hom.cogs.api_keys import has_left
 from hom.cogs.api_keys import send_revocation_log
@@ -305,10 +306,7 @@ class Support(commands.GroupCog, name="support"):
                 "It also does not prevent people from looking at your official osrs hiscores."
             )
         if "api key" in topic:
-            await message.channel.send(
-                "Your API keys will be revoked if you leave the Wise Old Man Discord server. "
-                "Please stay in the server so it is easier for us to contact you if needed."
-            )
+            await message.channel.send(API_KEY_REVOCATION_WARNING)
 
     async def support_redirect(
         self, interaction: discord.Interaction[commands.Bot], message: discord.Message
