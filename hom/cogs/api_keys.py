@@ -13,6 +13,10 @@ from hom.config import Constants
 from hom.wom import ApiKeyDetails
 
 API_KEY_REQUEST_DM = "Processing your Wise Old Man API key request"
+API_KEY_REVOCATION_WARNING = (
+    "Your API keys will be revoked if you leave the Wise Old Man Discord server. "
+    "Please stay in the server so it is easier for us to contact you if needed."
+)
 
 
 def valid_discord_id(value: str) -> bool:
@@ -142,12 +146,15 @@ async def issue_api_key(
         message += "\nDescription: " + discord.utils.escape_markdown(
             " ".join(description.splitlines())
         )
+    dm_content = (
+        f"Wise Old Man API key for {label}:\n{secret}\n\n"
+        "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
+    )
+    if self_service:
+        dm_content += f"\n\n{API_KEY_REVOCATION_WARNING}"
     try:
         await dm.edit(
-            content=(
-                f"Wise Old Man API key for {label}:\n{secret}\n\n"
-                "<https://docs.wiseoldman.net/api#rate-limits--api-keys>"
-            ),
+            content=dm_content,
             allowed_mentions=discord.AllowedMentions.none(),
         )
     except discord.HTTPException:

@@ -81,7 +81,13 @@ class SelfServeKeys(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((modal.project.max_length, modal.description.max_length), (100, 1000))
         await self.submit()
         self.wom.create_api_key.assert_awaited_once_with(self.member.id, "developer", "Tracker")
-        self.assertIn(f"||`{self.secret}`||", self.dm.edit.await_args.kwargs["content"])
+        dm_content = self.dm.edit.await_args.kwargs["content"]
+        self.assertIn(f"||`{self.secret}`||", dm_content)
+        self.assertIn(
+            "Your API keys will be revoked if you leave the Wise Old Man Discord server. "
+            "Please stay in the server so it is easier for us to contact you if needed.",
+            dm_content,
+        )
         self.member.add_roles.assert_awaited_once()
         self.assertIn("Clan stats", self.log.await_args.args[1])
         label = "`Tracker` (`••••••••abcd`)"
